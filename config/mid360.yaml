@@ -40,7 +40,7 @@
       d3: 0.0
 
     time_offset: 
-      imu_time_offset: 0.0
+      imu_time_offset: 0.06
       img_time_offset: 0.1
       exposure_time_init: 0.0
 

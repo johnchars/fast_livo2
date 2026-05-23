@@ -1,4 +1,4 @@
-/* 
+/*
 This file is part of FAST-LIVO2: Fast, Direct LiDAR-Inertial-Visual Odometry.
 
 Developer: Chunran Zheng <zhengcr@connect.hku.hk>
@@ -13,42 +13,41 @@ which is included as part of this source code package.
 #ifndef IMU_PROCESSING_H
 #define IMU_PROCESSING_H
 
+#include <utils/so3_math.h>
+#include <condition_variable>
 #include <Eigen/Eigen>
 #include <fstream>
-#include "common_lib.h"
-#include <condition_variable>
 #include <nav_msgs/msg/odometry.hpp>
-#include <utils/so3_math.h>
+#include "common_lib.h"
 
-const bool time_list(PointType &x,
-                     PointType &y); //{return (x.curvature < y.curvature);};
+const bool time_list(PointType& x,
+                     PointType& y);  //{return (x.curvature < y.curvature);};
 
 /// *************IMU Process and undistortion
-class ImuProcess
-{
-public:
+class ImuProcess {
+ public:
   EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   ImuProcess();
   ~ImuProcess();
 
   void Reset();
-  void Reset(double start_timestamp, const sensor_msgs::msg::Imu::ConstSharedPtr &lastimu);
-  void set_extrinsic(const V3D &transl, const M3D &rot);
-  void set_extrinsic(const V3D &transl);
+  void Reset(double start_timestamp, const sensor_msgs::msg::Imu::ConstSharedPtr& lastimu);
+  void set_extrinsic(const V3D& transl, const M3D& rot);
+  void set_extrinsic(const V3D& transl);
   void set_extrinsic(const MD(4, 4) & T);
-  void set_gyr_cov_scale(const V3D &scaler);
-  void set_acc_cov_scale(const V3D &scaler);
-  void set_gyr_bias_cov(const V3D &b_g);
-  void set_acc_bias_cov(const V3D &b_a);
-  void set_inv_expo_cov(const double &inv_expo);
-  void set_imu_init_frame_num(const int &num);
+  void set_gyr_cov_scale(const V3D& scaler);
+  void set_acc_cov_scale(const V3D& scaler);
+  void set_gyr_bias_cov(const V3D& b_g);
+  void set_acc_bias_cov(const V3D& b_a);
+  void set_inv_expo_cov(const double& inv_expo);
+  void set_imu_init_frame_num(const int& num);
   void disable_imu();
   void disable_gravity_est();
   void disable_bias_est();
   void disable_exposure_est();
-  void Process2(LidarMeasureGroup &lidar_meas, StatesGroup &stat, PointCloudXYZI::Ptr cur_pcl_un_);
-  void UndistortPcl(LidarMeasureGroup &lidar_meas, StatesGroup &state_inout, PointCloudXYZI &pcl_out);
+  void Process2(LidarMeasureGroup& lidar_meas, StatesGroup& stat, PointCloudXYZI::Ptr cur_pcl_un_);
+  void UndistortPcl(LidarMeasureGroup& lidar_meas, StatesGroup& state_inout, PointCloudXYZI& pcl_out);
 
   ofstream fout_imu;
   double IMU_mean_acc_norm;
@@ -66,9 +65,9 @@ public:
   V3D Zero3d;
   int lidar_type;
 
-private:
-  void IMU_init(const MeasureGroup &meas, StatesGroup &state, int &N);
-  void Forward_without_imu(LidarMeasureGroup &meas, StatesGroup &state_inout, PointCloudXYZI &pcl_out);
+ private:
+  void IMU_init(const MeasureGroup& meas, StatesGroup& state, int& N);
+  void Forward_without_imu(LidarMeasureGroup& meas, StatesGroup& state_inout, PointCloudXYZI& pcl_out);
   PointCloudXYZI pcl_wait_proc;
   sensor_msgs::msg::Imu::ConstSharedPtr last_imu;
   PointCloudXYZI::Ptr cur_pcl_un_;

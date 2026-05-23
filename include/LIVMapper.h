@@ -1,4 +1,4 @@
-/* 
+/*
 This file is part of FAST-LIVO2: Fast, Direct LiDAR-Inertial-Visual Odometry.
 
 Developer: Chunran Zheng <zhengcr@connect.hku.hk>
@@ -13,25 +13,25 @@ which is included as part of this source code package.
 #ifndef LIV_MAPPER_H
 #define LIV_MAPPER_H
 
-#include "IMU_Processing.h"
-#include "vio.h"
-#include "preprocess.h"
 #include <cv_bridge/cv_bridge.h>
-#include <image_transport/image_transport.hpp>
 #include <tf2_ros/transform_broadcaster.h>
-#include <geometry_msgs/msg/transform_stamped.hpp>
-#include <nav_msgs/msg/path.hpp>
 #include <vikit/camera_loader.h>
+#include <geometry_msgs/msg/transform_stamped.hpp>
+#include <image_transport/image_transport.hpp>
+#include <nav_msgs/msg/path.hpp>
+#include "IMU_Processing.h"
+#include "preprocess.h"
+#include "vio.h"
 
-class LIVMapper
-{
-public:
-  LIVMapper(rclcpp::Node::SharedPtr &node, std::string node_name, const rclcpp::NodeOptions & options = rclcpp::NodeOptions());
+class LIVMapper {
+ public:
+  LIVMapper(rclcpp::Node::SharedPtr& node, std::string node_name,
+            const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
   ~LIVMapper();
-  void initializeSubscribersAndPublishers(rclcpp::Node::SharedPtr &nh, image_transport::ImageTransport &it_);
-  void initializeComponents(rclcpp::Node::SharedPtr &node);
+  void initializeSubscribersAndPublishers(rclcpp::Node::SharedPtr& nh, image_transport::ImageTransport& it_);
+  void initializeComponents(rclcpp::Node::SharedPtr& node);
   void initializeFiles();
-  void run(rclcpp::Node::SharedPtr &node);
+  void run(rclcpp::Node::SharedPtr& node);
   void gravityAlignment();
   void handleFirstFrame();
   void stateEstimationAndMapping();
@@ -39,37 +39,44 @@ public:
   void handleLIO();
   void savePCD();
   void processImu();
-  
-  bool sync_packages(LidarMeasureGroup &meas);
-  void prop_imu_once(StatesGroup &imu_prop_state, const double dt, V3D acc_avr, V3D angvel_avr);
+
+  bool sync_packages(LidarMeasureGroup& meas);
+  void prop_imu_once(StatesGroup& imu_prop_state, const double dt, V3D acc_avr, V3D angvel_avr);
   void imu_prop_callback();
-  void transformLidar(const Eigen::Matrix3d rot, const Eigen::Vector3d t, const PointCloudXYZI::Ptr &input_cloud, PointCloudXYZI::Ptr &trans_cloud);
-  void pointBodyToWorld(const PointType &pi, PointType &po);
- 
-  void RGBpointBodyToWorld(PointType const *const pi, PointType *const po);
-  void standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg);
-  void livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::ConstSharedPtr &msg_in);
-  void imu_cbk(const sensor_msgs::msg::Imu::ConstSharedPtr &msg_in);
-  void img_cbk(const sensor_msgs::msg::Image::ConstSharedPtr &msg_in);
-  void publish_img_rgb(const image_transport::Publisher &pubImage, VIOManagerPtr vio_manager);
-  void publish_frame_world(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr &pubLaserCloudFullRes, VIOManagerPtr vio_manager);
-  void publish_visual_sub_map(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr &pubSubVisualMap);
-  void publish_effect_world(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr &pubLaserCloudEffect, const std::vector<PointToPlane> &ptpl_list);
-  void publish_odometry(const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr &pmavros_pose_publisherubOdomAftMapped);
-  void publish_mavros(const rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr &mavros_pose_publisher);
-  void publish_path(const rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr &pubPath);
-  void readParameters(rclcpp::Node::SharedPtr &node);
-  template <typename T> void set_posestamp(T &out);
-  template <typename T> void pointBodyToWorld(const Eigen::Matrix<T, 3, 1> &pi, Eigen::Matrix<T, 3, 1> &po);
-  template <typename T> Eigen::Matrix<T, 3, 1> pointBodyToWorld(const Eigen::Matrix<T, 3, 1> &pi);
-  cv::Mat getImageFromMsg(const sensor_msgs::msg::Image::ConstSharedPtr &img_msg);
+  void transformLidar(const Eigen::Matrix3d rot, const Eigen::Vector3d t, const PointCloudXYZI::Ptr& input_cloud,
+                      PointCloudXYZI::Ptr& trans_cloud);
+  void pointBodyToWorld(const PointType& pi, PointType& po);
+
+  void RGBpointBodyToWorld(PointType const* const pi, PointType* const po);
+  void standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg);
+  void livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::ConstSharedPtr& msg_in);
+  void imu_cbk(const sensor_msgs::msg::Imu::ConstSharedPtr& msg_in);
+  void img_cbk(const sensor_msgs::msg::Image::ConstSharedPtr& msg_in);
+  void publish_img_rgb(const image_transport::Publisher& pubImage, VIOManagerPtr vio_manager);
+  void publish_frame_world(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr& pubLaserCloudFullRes,
+                           VIOManagerPtr vio_manager);
+  void publish_visual_sub_map(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr& pubSubVisualMap);
+  void publish_effect_world(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr& pubLaserCloudEffect,
+                            const std::vector<PointToPlane>& ptpl_list);
+  void publish_odometry(
+      const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr& pmavros_pose_publisherubOdomAftMapped);
+  void publish_mavros(const rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr& mavros_pose_publisher);
+  void publish_path(const rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr& pubPath);
+  void readParameters(rclcpp::Node::SharedPtr& node);
+  template <typename T>
+  void set_posestamp(T& out);
+  template <typename T>
+  void pointBodyToWorld(const Eigen::Matrix<T, 3, 1>& pi, Eigen::Matrix<T, 3, 1>& po);
+  template <typename T>
+  Eigen::Matrix<T, 3, 1> pointBodyToWorld(const Eigen::Matrix<T, 3, 1>& pi);
+  cv::Mat getImageFromMsg(const sensor_msgs::msg::Image::ConstSharedPtr& img_msg);
 
   std::mutex mtx_buffer, mtx_buffer_imu_prop;
   std::condition_variable sig_buffer;
 
   SLAM_MODE slam_mode_;
-  std::unordered_map<VOXEL_LOCATION, VoxelOctoTree *> voxel_map;
-  
+  std::unordered_map<VOXEL_LOCATION, VoxelOctoTree*> voxel_map;
+
   string root_dir;
   string lid_topic, imu_topic, seq_name, img_topic;
   V3D extT;
@@ -86,7 +93,8 @@ public:
   double _first_lidar_time = 0.0;
   double match_time = 0, solve_time = 0, solve_const_H_time = 0;
 
-  bool lidar_map_inited = false, pcd_save_en = false, pub_effect_point_en = false, pose_output_en = false, ros_driver_fix_en = false;
+  bool lidar_map_inited = false, pcd_save_en = false, pub_effect_point_en = false, pose_output_en = false,
+       ros_driver_fix_en = false;
   int pcd_save_interval = -1, pcd_index = 0;
   int pub_scan_num = 1;
 
@@ -136,7 +144,7 @@ public:
   PointCloudXYZI::Ptr feats_undistort;
   PointCloudXYZI::Ptr feats_down_body;
   PointCloudXYZI::Ptr feats_down_world;
-  PointCloudXYZI::Ptr pcl_w_wait_pub; // 新增的世界坐标下未发布点云
+  PointCloudXYZI::Ptr pcl_w_wait_pub;  // 新增的世界坐标下未发布点云
   PointCloudXYZI::Ptr pcl_wait_pub;
   PointCloudXYZRGB::Ptr pcl_wait_save;
   PointCloudXYZI::Ptr pcl_wait_save_intensity;
@@ -149,7 +157,7 @@ public:
 
   LidarMeasureGroup LidarMeasures;
   StatesGroup _state;
-  StatesGroup  state_propagat;
+  StatesGroup state_propagat;
 
   nav_msgs::msg::Path path;
   nav_msgs::msg::Odometry odomAftMapped;
@@ -188,8 +196,9 @@ public:
   double aver_time_icp = 0;
   double aver_time_map_inre = 0;
   bool colmap_output_en = false;
-  bool enable_image_processing = false; 
+  bool enable_image_processing = false;
   // JPEG decoding callback function
   void jpeg_callback(const sensor_msgs::msg::CompressedImage::SharedPtr msg);
 };
+
 #endif

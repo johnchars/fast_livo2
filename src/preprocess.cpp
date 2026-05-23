@@ -15,8 +15,7 @@ which is included as part of this source code package.
 #define RETURN0 0x00
 #define RETURN0AND1 0x10
 
-Preprocess::Preprocess()
-    : feature_enabled(0), lidar_type(AVIA), blind(0.01), point_filter_num(1) {
+Preprocess::Preprocess() : feature_enabled(0), lidar_type(AVIA), blind(0.01), point_filter_num(1) {
   inf_bound = 10;
   N_SCANS = 6;
   group_size = 8;
@@ -50,16 +49,12 @@ void Preprocess::set(bool feat_en, int lid_type, double bld, int pfilt_num) {
   point_filter_num = pfilt_num;
 }
 
-void Preprocess::process(
-    const livox_ros_driver2::msg::CustomMsg::SharedPtr &msg,
-    PointCloudXYZI::Ptr &pcl_out) {
+void Preprocess::process(const livox_ros_driver2::msg::CustomMsg::SharedPtr& msg, PointCloudXYZI::Ptr& pcl_out) {
   avia_handler(msg);
   *pcl_out = pl_surf;
 }
 
-void Preprocess::process(
-    const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg,
-    PointCloudXYZI::Ptr &pcl_out) {
+void Preprocess::process(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg, PointCloudXYZI::Ptr& pcl_out) {
   switch (lidar_type) {
     case OUST64:
       oust64_handler(msg);
@@ -92,8 +87,7 @@ void Preprocess::process(
   *pcl_out = pl_surf;
 }
 
-void Preprocess::avia_handler(
-    const livox_ros_driver2::msg::CustomMsg::SharedPtr &msg) {
+void Preprocess::avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr& msg) {
   pl_surf.clear();
   pl_corn.clear();
   pl_full.clear();
@@ -114,20 +108,17 @@ void Preprocess::avia_handler(
 
   if (feature_enabled) {
     for (uint i = 1; i < plsize; i++) {
-      if ((msg->points[i].line < N_SCANS) &&
-          ((msg->points[i].tag & 0x30) == 0x10)) {
+      if ((msg->points[i].line < N_SCANS) && ((msg->points[i].tag & 0x30) == 0x10)) {
         pl_full[i].x = msg->points[i].x;
         pl_full[i].y = msg->points[i].y;
         pl_full[i].z = msg->points[i].z;
         pl_full[i].intensity = msg->points[i].reflectivity;
         pl_full[i].curvature =
-            msg->points[i].offset_time /
-            float(1000000);  // use curvature as time of each laser points
+            msg->points[i].offset_time / float(1000000);  // use curvature as time of each laser points
 
         bool is_new = false;
-        if ((abs(pl_full[i].x - pl_full[i - 1].x) > 1e-7) ||
-            (abs(pl_full[i].y - pl_full[i - 1].y) > 1e-7) ||
-            (abs(pl_full[i].z - pl_full[i - 1].z) > 1e-7)) {
+        if ((abs(pl_full[i].x - pl_full[i - 1].x) > 1e-7) || (abs(pl_full[i].y - pl_full[i - 1].y) > 1e-7)
+            || (abs(pl_full[i].z - pl_full[i - 1].z) > 1e-7)) {
           pl_buff[msg->points[i].line].push_back(pl_full[i]);
         }
       }
@@ -137,10 +128,11 @@ void Preprocess::avia_handler(
     count++;
     double t0 = omp_get_wtime();
     for (int j = 0; j < N_SCANS; j++) {
-      if (pl_buff[j].size() <= 5) continue;
-      pcl::PointCloud<PointType> &pl = pl_buff[j];
+      if (pl_buff[j].size() <= 5)
+        continue;
+      pcl::PointCloud<PointType>& pl = pl_buff[j];
       plsize = pl.size();
-      vector<orgtype> &types = typess[j];
+      vector<orgtype>& types = typess[j];
       types.clear();
       types.resize(plsize);
       plsize--;
@@ -151,8 +143,7 @@ void Preprocess::avia_handler(
         vz = pl[i].z - pl[i + 1].z;
         types[i].dista = vx * vx + vy * vy + vz * vz;
       }
-      types[plsize].range =
-          pl[plsize].x * pl[plsize].x + pl[plsize].y * pl[plsize].y;
+      types[plsize].range = pl[plsize].x * pl[plsize].x + pl[plsize].y * pl[plsize].y;
       give_feature(pl, types);
       // pl_surf += pl;
     }
@@ -160,8 +151,7 @@ void Preprocess::avia_handler(
     printf("Feature extraction time: %lf \n", time / count);
   } else {
     for (uint i = 0; i < plsize; i++) {
-      if ((msg->points[i].line <
-           N_SCANS))  // && ((msg->points[i].tag & 0x30) == 0x10))
+      if ((msg->points[i].line < N_SCANS))  // && ((msg->points[i].tag & 0x30) == 0x10))
       {
         valid_num++;
 
@@ -170,27 +160,21 @@ void Preprocess::avia_handler(
         pl_full[i].z = msg->points[i].z;
         pl_full[i].intensity = msg->points[i].reflectivity;
         pl_full[i].curvature =
-            msg->points[i].offset_time /
-            float(1000000);  // use curvature as time of each laser points
+            msg->points[i].offset_time / float(1000000);  // use curvature as time of each laser points
 
         if (i == 0)
-          pl_full[i].curvature =
-              fabs(pl_full[i].curvature) < 1.0 ? pl_full[i].curvature : 0.0;
+          pl_full[i].curvature = fabs(pl_full[i].curvature) < 1.0 ? pl_full[i].curvature : 0.0;
         else {
           // if(fabs(pl_full[i].curvature - pl_full[i - 1].curvature) > 1.0)
           // ROS_ERROR("time jump: %f", fabs(pl_full[i].curvature - pl_full[i -
           // 1].curvature));
-          pl_full[i].curvature =
-              fabs(pl_full[i].curvature - pl_full[i - 1].curvature) < 1.0
-                  ? pl_full[i].curvature
-                  : pl_full[i - 1].curvature +
-                        0.004166667f;  // float(100/24000)
+          pl_full[i].curvature = fabs(pl_full[i].curvature - pl_full[i - 1].curvature) < 1.0 ?
+                                     pl_full[i].curvature :
+                                     pl_full[i - 1].curvature + 0.004166667f;  // float(100/24000)
         }
 
         if (valid_num % point_filter_num == 0) {
-          if (pl_full[i].x * pl_full[i].x + pl_full[i].y * pl_full[i].y +
-                  pl_full[i].z * pl_full[i].z >=
-              blind_sqr) {
+          if (pl_full[i].x * pl_full[i].x + pl_full[i].y * pl_full[i].y + pl_full[i].z * pl_full[i].z >= blind_sqr) {
             pl_surf.push_back(pl_full[i]);
             // if (i % 100 == 0 || i == 0) printf("pl_full[i].curvature: %f \n",
             // pl_full[i].curvature);
@@ -201,8 +185,7 @@ void Preprocess::avia_handler(
   }
   printf("[ Preprocess ] Output point number: %zu \n", pl_surf.points.size());
 }
-void Preprocess::mid360_handler(
-    const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg) {
+void Preprocess::mid360_handler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg) {
   pl_surf.clear();
   pl_corn.clear();
   pl_full.clear();
@@ -213,8 +196,7 @@ void Preprocess::mid360_handler(
   pl_surf.reserve(plsize);
 
   // Convert ROS timestamp to seconds (double precision)
-  double msg_header_time =
-      msg->header.stamp.sec + msg->header.stamp.nanosec * 1e-9;
+  double msg_header_time = msg->header.stamp.sec + msg->header.stamp.nanosec * 1e-9;
 
   for (int i = 0; i < plsize; i++) {
     // if((pl_orig.points[i].line < num_scans_) && ((pl_orig.points[i].tag &
@@ -228,24 +210,19 @@ void Preprocess::mid360_handler(
     added_pt.y = pl_orig.points[i].y;
     added_pt.z = pl_orig.points[i].z;
     added_pt.intensity = pl_orig.points[i].intensity;
-    added_pt.curvature =
-        float(pl_orig.points[i].timestamp * 1e-9 - msg_header_time) *
-        1e3;  // curvature unit: ms
+    added_pt.curvature = float(pl_orig.points[i].timestamp * 1e-9 - msg_header_time) * 1e3;  // curvature unit: ms
     // std::cout<<"pl_orig.points[i].timestamp: "<<added_pt.curvature<<"
     // "<<pl_orig.points[i].timestamp<<std::endl;
 
     if (i % point_filter_num == 0) {
-      if (added_pt.x * added_pt.x + added_pt.y * added_pt.y +
-              added_pt.z * added_pt.z >
-          (blind * blind)) {
+      if (added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z > (blind * blind)) {
         pl_surf.points.push_back(added_pt);
       }
     }
     // }
   }
 }
-void Preprocess::l515_handler(
-    const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg) {
+void Preprocess::l515_handler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg) {
   pl_surf.clear();
   pl_corn.clear();
   pl_full.clear();
@@ -259,13 +236,14 @@ void Preprocess::l515_handler(
   // cout << "===================================" << endl;
   // printf("Pt size = %d, N_SCANS = %d\r\n", plsize, N_SCANS);
   for (int i = 0; i < pl_orig.points.size(); i++) {
-    if (i % point_filter_num != 0) continue;
+    if (i % point_filter_num != 0)
+      continue;
 
-    double range = pl_orig.points[i].x * pl_orig.points[i].x +
-                   pl_orig.points[i].y * pl_orig.points[i].y +
-                   pl_orig.points[i].z * pl_orig.points[i].z;
+    double range = pl_orig.points[i].x * pl_orig.points[i].x + pl_orig.points[i].y * pl_orig.points[i].y
+                   + pl_orig.points[i].z * pl_orig.points[i].z;
 
-    if (range < blind_sqr) continue;
+    if (range < blind_sqr)
+      continue;
 
     Eigen::Vector3d pt_vec;
     PointType added_pt;
@@ -285,8 +263,7 @@ void Preprocess::l515_handler(
   // pub_func(pl_surf, pub_corn, msg->header.stamp);
 }
 
-void Preprocess::oust64_handler(
-    const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg) {
+void Preprocess::oust64_handler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg) {
   pl_surf.clear();
   pl_corn.clear();
   pl_full.clear();
@@ -302,10 +279,10 @@ void Preprocess::oust64_handler(
     }
 
     for (uint i = 0; i < plsize; i++) {
-      double range = pl_orig.points[i].x * pl_orig.points[i].x +
-                     pl_orig.points[i].y * pl_orig.points[i].y +
-                     pl_orig.points[i].z * pl_orig.points[i].z;
-      if (range < blind_sqr) continue;
+      double range = pl_orig.points[i].x * pl_orig.points[i].x + pl_orig.points[i].y * pl_orig.points[i].y
+                     + pl_orig.points[i].z * pl_orig.points[i].z;
+      if (range < blind_sqr)
+        continue;
       Eigen::Vector3d pt_vec;
       PointType added_pt;
       added_pt.x = pl_orig.points[i].x;
@@ -316,8 +293,10 @@ void Preprocess::oust64_handler(
       added_pt.normal_y = 0;
       added_pt.normal_z = 0;
       double yaw_angle = atan2(added_pt.y, added_pt.x) * 57.3;
-      if (yaw_angle >= 180.0) yaw_angle -= 360.0;
-      if (yaw_angle <= -180.0) yaw_angle += 360.0;
+      if (yaw_angle >= 180.0)
+        yaw_angle -= 360.0;
+      if (yaw_angle <= -180.0)
+        yaw_angle += 360.0;
 
       added_pt.curvature = pl_orig.points[i].t / 1e6;
       if (pl_orig.points[i].ring < N_SCANS) {
@@ -326,9 +305,9 @@ void Preprocess::oust64_handler(
     }
 
     for (int j = 0; j < N_SCANS; j++) {
-      PointCloudXYZI &pl = pl_buff[j];
+      PointCloudXYZI& pl = pl_buff[j];
       int linesize = pl.size();
-      vector<orgtype> &types = typess[j];
+      vector<orgtype>& types = typess[j];
       types.clear();
       types.resize(linesize);
       linesize--;
@@ -339,8 +318,7 @@ void Preprocess::oust64_handler(
         vz = pl[i].z - pl[i + 1].z;
         types[i].dista = vx * vx + vy * vy + vz * vz;
       }
-      types[linesize].range = sqrt(pl[linesize].x * pl[linesize].x +
-                                   pl[linesize].y * pl[linesize].y);
+      types[linesize].range = sqrt(pl[linesize].x * pl[linesize].x + pl[linesize].y * pl[linesize].y);
       give_feature(pl, types);
     }
   } else {
@@ -348,13 +326,14 @@ void Preprocess::oust64_handler(
     // cout << "===================================" << endl;
     // printf("Pt size = %d, N_SCANS = %d\r\n", plsize, N_SCANS);
     for (int i = 0; i < pl_orig.points.size(); i++) {
-      if (i % point_filter_num != 0) continue;
+      if (i % point_filter_num != 0)
+        continue;
 
-      double range = pl_orig.points[i].x * pl_orig.points[i].x +
-                     pl_orig.points[i].y * pl_orig.points[i].y +
-                     pl_orig.points[i].z * pl_orig.points[i].z;
+      double range = pl_orig.points[i].x * pl_orig.points[i].x + pl_orig.points[i].y * pl_orig.points[i].y
+                     + pl_orig.points[i].z * pl_orig.points[i].z;
 
-      if (range < blind_sqr) continue;
+      if (range < blind_sqr)
+        continue;
 
       Eigen::Vector3d pt_vec;
       PointType added_pt;
@@ -366,8 +345,10 @@ void Preprocess::oust64_handler(
       added_pt.normal_y = 0;
       added_pt.normal_z = 0;
       double yaw_angle = atan2(added_pt.y, added_pt.x) * 57.3;
-      if (yaw_angle >= 180.0) yaw_angle -= 360.0;
-      if (yaw_angle <= -180.0) yaw_angle += 360.0;
+      if (yaw_angle >= 180.0)
+        yaw_angle -= 360.0;
+      if (yaw_angle <= -180.0)
+        yaw_angle += 360.0;
 
       added_pt.curvature = pl_orig.points[i].t / 1e6;
 
@@ -382,8 +363,7 @@ void Preprocess::oust64_handler(
 
 #define MAX_LINE_NUM 64
 
-void Preprocess::velodyne_handler(
-    const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg) {
+void Preprocess::velodyne_handler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg) {
   pl_surf.clear();
   pl_corn.clear();
   pl_full.clear();
@@ -411,7 +391,8 @@ void Preprocess::velodyne_handler(
       added_pt.normal_y = 0;
       added_pt.normal_z = 0;
       int layer = pl_orig.points[i].ring;
-      if (layer >= N_SCANS) continue;
+      if (layer >= N_SCANS)
+        continue;
       added_pt.x = pl_orig.points[i].x;
       added_pt.y = pl_orig.points[i].y;
       added_pt.z = pl_orig.points[i].z;
@@ -421,18 +402,18 @@ void Preprocess::velodyne_handler(
       } else if (pl_orig.points[i].time < 1.0) {
         added_pt.curvature = pl_orig.points[i].time * 1e3;
       } else {
-        added_pt.curvature =
-            (pl_orig.points[i].time - pl_orig.points[0].time) * 1e-3;
+        added_pt.curvature = (pl_orig.points[i].time - pl_orig.points[0].time) * 1e-3;
       }
 
       pl_buff[layer].points.push_back(added_pt);
     }
 
     for (int j = 0; j < N_SCANS; j++) {
-      PointCloudXYZI &pl = pl_buff[j];
+      PointCloudXYZI& pl = pl_buff[j];
       int linesize = pl.size();
-      if (linesize < 2) continue;
-      vector<orgtype> &types = typess[j];
+      if (linesize < 2)
+        continue;
+      vector<orgtype>& types = typess[j];
       types.clear();
       types.resize(linesize);
       linesize--;
@@ -443,8 +424,7 @@ void Preprocess::velodyne_handler(
         vz = pl[i].z - pl[i + 1].z;
         types[i].dista = vx * vx + vy * vy + vz * vz;
       }
-      types[linesize].range = sqrt(pl[linesize].x * pl[linesize].x +
-                                   pl[linesize].y * pl[linesize].y);
+      types[linesize].range = sqrt(pl[linesize].x * pl[linesize].x + pl[linesize].y * pl[linesize].y);
       give_feature(pl, types);
     }
   } else {
@@ -465,17 +445,14 @@ void Preprocess::velodyne_handler(
       } else if (pl_orig.points[i].time < 1.0) {
         added_pt.curvature = pl_orig.points[i].time * 1e3;
       } else {
-        added_pt.curvature =
-            (pl_orig.points[i].time - pl_orig.points[0].time) * 1e-3;
+        added_pt.curvature = (pl_orig.points[i].time - pl_orig.points[0].time) * 1e-3;
       }
 
       // if(i==(plsize-1))  printf("index: %d layer: %d, yaw: %lf, offset-time:
       // %lf, condition: %d\n", i, layer, yaw_angle, added_pt.curvature,
       // prints);
       if (i % point_filter_num == 0) {
-        if (added_pt.x * added_pt.x + added_pt.y * added_pt.y +
-                added_pt.z * added_pt.z >
-            blind_sqr) {
+        if (added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z > blind_sqr) {
           pl_surf.points.push_back(added_pt);
           // printf("time mode: %d time: %d \n", given_offset_time,
           // pl_orig.points[i].t);
@@ -488,8 +465,7 @@ void Preprocess::velodyne_handler(
   // pub_func(pl_surf, pub_corn, msg->header.stamp);
 }
 
-void Preprocess::Pandar128_handler(
-    const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg) {
+void Preprocess::Pandar128_handler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg) {
   pl_surf.clear();
 
   pcl::PointCloud<Pandar128_ros::Point> pl_orig;
@@ -510,9 +486,7 @@ void Preprocess::Pandar128_handler(
     added_pt.curvature = pl_orig.points[i].timestamp * 1000.f;
 
     if (i % point_filter_num == 0) {
-      if (added_pt.x * added_pt.x + added_pt.y * added_pt.y +
-              added_pt.z * added_pt.z >
-          blind_sqr) {
+      if (added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z > blind_sqr) {
         pl_surf.points.push_back(added_pt);
         // printf("time mode: %d time: %d \n", given_offset_time,
         // pl_orig.points[i].t);
@@ -521,7 +495,7 @@ void Preprocess::Pandar128_handler(
   }
 
   // define a lambda function for the comparison
-  auto comparePoints = [](const PointType &a, const PointType &b) -> bool {
+  auto comparePoints = [](const PointType& a, const PointType& b) -> bool {
     return a.curvature < b.curvature;
   };
 
@@ -541,8 +515,7 @@ void Preprocess::Pandar128_handler(
   // pl_surf.points[31000].curvature << RESET << endl;
 }
 
-void Preprocess::xt32_handler(
-    const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg) {
+void Preprocess::xt32_handler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg) {
   pl_surf.clear();
   pl_corn.clear();
   pl_full.clear();
@@ -563,8 +536,7 @@ void Preprocess::xt32_handler(
   } else {
     given_offset_time = false;
     memset(is_first, true, sizeof(is_first));
-    double yaw_first =
-        atan2(pl_orig.points[0].y, pl_orig.points[0].x) * 57.29578;
+    double yaw_first = atan2(pl_orig.points[0].y, pl_orig.points[0].x) * 57.29578;
     double yaw_end = yaw_first;
     int layer_first = pl_orig.points[0].ring;
     for (uint i = plsize - 1; i > 0; i--) {
@@ -589,7 +561,8 @@ void Preprocess::xt32_handler(
       added_pt.normal_y = 0;
       added_pt.normal_z = 0;
       int layer = pl_orig.points[i].ring;
-      if (layer >= N_SCANS) continue;
+      if (layer >= N_SCANS)
+        continue;
       added_pt.x = pl_orig.points[i].x;
       added_pt.y = pl_orig.points[i].y;
       added_pt.z = pl_orig.points[i].z;
@@ -625,10 +598,11 @@ void Preprocess::xt32_handler(
     }
 
     for (int j = 0; j < N_SCANS; j++) {
-      PointCloudXYZI &pl = pl_buff[j];
+      PointCloudXYZI& pl = pl_buff[j];
       int linesize = pl.size();
-      if (linesize < 2) continue;
-      vector<orgtype> &types = typess[j];
+      if (linesize < 2)
+        continue;
+      vector<orgtype>& types = typess[j];
       types.clear();
       types.resize(linesize);
       linesize--;
@@ -639,8 +613,7 @@ void Preprocess::xt32_handler(
         vz = pl[i].z - pl[i + 1].z;
         types[i].dista = vx * vx + vy * vy + vz * vz;
       }
-      types[linesize].range = sqrt(pl[linesize].x * pl[linesize].x +
-                                   pl[linesize].y * pl[linesize].y);
+      types[linesize].range = sqrt(pl[linesize].x * pl[linesize].x + pl[linesize].y * pl[linesize].y);
       give_feature(pl, types);
     }
   } else {
@@ -664,9 +637,7 @@ void Preprocess::xt32_handler(
       // %lf, condition: %d\n", i, layer, yaw_angle, added_pt.curvature,
       // prints);
       if (i % point_filter_num == 0) {
-        if (added_pt.x * added_pt.x + added_pt.y * added_pt.y +
-                added_pt.z * added_pt.z >
-            blind_sqr) {
+        if (added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z > blind_sqr) {
           pl_surf.points.push_back(added_pt);
           // printf("time mode: %d time: %d \n", given_offset_time,
           // pl_orig.points[i].t);
@@ -679,8 +650,7 @@ void Preprocess::xt32_handler(
   // pub_func(pl_surf, pub_corn, msg->header.stamp);
 }
 
-void Preprocess::give_feature(pcl::PointCloud<PointType> &pl,
-                              vector<orgtype> &types) {
+void Preprocess::give_feature(pcl::PointCloud<PointType>& pl, vector<orgtype>& types) {
   int plsize = pl.size();
   int plsize2;
   if (plsize == 0) {
@@ -831,18 +801,16 @@ void Preprocess::give_feature(pcl::PointCloud<PointType> &pl,
       }
     }
 
-    types[i].intersect =
-        vecs[Prev].dot(vecs[Next]) / vecs[Prev].norm() / vecs[Next].norm();
-    if (types[i].edj[Prev] == Nr_nor && types[i].edj[Next] == Nr_zero &&
-        types[i].dista > 0.0225 && types[i].dista > 4 * types[i - 1].dista) {
+    types[i].intersect = vecs[Prev].dot(vecs[Next]) / vecs[Prev].norm() / vecs[Next].norm();
+    if (types[i].edj[Prev] == Nr_nor && types[i].edj[Next] == Nr_zero && types[i].dista > 0.0225
+        && types[i].dista > 4 * types[i - 1].dista) {
       if (types[i].intersect > cos160) {
         if (edge_jump_judge(pl, types, i, Prev)) {
           types[i].ftype = Edge_Jump;
         }
       }
-    } else if (types[i].edj[Prev] == Nr_zero && types[i].edj[Next] == Nr_nor &&
-               types[i - 1].dista > 0.0225 &&
-               types[i - 1].dista > 4 * types[i].dista) {
+    } else if (types[i].edj[Prev] == Nr_zero && types[i].edj[Next] == Nr_nor && types[i - 1].dista > 0.0225
+               && types[i - 1].dista > 4 * types[i].dista) {
       if (types[i].intersect > cos160) {
         if (edge_jump_judge(pl, types, i, Next)) {
           types[i].ftype = Edge_Jump;
@@ -866,8 +834,7 @@ void Preprocess::give_feature(pcl::PointCloud<PointType> &pl,
   plsize2 = plsize - 1;
   double ratio;
   for (uint i = head + 1; i < plsize2; i++) {
-    if (types[i].range < blind_sqr || types[i - 1].range < blind_sqr ||
-        types[i + 1].range < blind_sqr) {
+    if (types[i].range < blind_sqr || types[i - 1].range < blind_sqr || types[i + 1].range < blind_sqr) {
       continue;
     }
 
@@ -930,7 +897,7 @@ void Preprocess::give_feature(pcl::PointCloud<PointType> &pl,
   }
 }
 
-void Preprocess::pub_func(PointCloudXYZI &pl, const rclcpp::Time &ct) {
+void Preprocess::pub_func(PointCloudXYZI& pl, const rclcpp::Time& ct) {
   pl.height = 1;
   pl.width = pl.size();
   sensor_msgs::msg::PointCloud2 output;
@@ -939,9 +906,8 @@ void Preprocess::pub_func(PointCloudXYZI &pl, const rclcpp::Time &ct) {
   output.header.stamp = ct;
 }
 
-int Preprocess::plane_judge(const PointCloudXYZI &pl, vector<orgtype> &types,
-                            uint i_cur, uint &i_nex,
-                            Eigen::Vector3d &curr_direct) {
+int Preprocess::plane_judge(const PointCloudXYZI& pl, vector<orgtype>& types, uint i_cur, uint& i_nex,
+                            Eigen::Vector3d& curr_direct) {
   double group_dis = disA * types[i_cur].range + disB;
   group_dis = group_dis * group_dis;
   // i_nex = i_cur;
@@ -959,7 +925,8 @@ int Preprocess::plane_judge(const PointCloudXYZI &pl, vector<orgtype> &types,
   }
 
   for (;;) {
-    if ((i_cur >= pl.size()) || (i_nex >= pl.size())) break;
+    if ((i_cur >= pl.size()) || (i_nex >= pl.size()))
+      break;
 
     if (types[i_nex].range < blind_sqr) {
       curr_direct.setZero();
@@ -979,7 +946,8 @@ int Preprocess::plane_judge(const PointCloudXYZI &pl, vector<orgtype> &types,
   double leng_wid = 0;
   double v1[3], v2[3];
   for (uint j = i_cur + 1; j < i_nex; j++) {
-    if ((j >= pl.size()) || (i_cur >= pl.size())) break;
+    if ((j >= pl.size()) || (i_cur >= pl.size()))
+      break;
     v1[0] = pl[j].x - pl[i_cur].x;
     v1[1] = pl[j].y - pl[i_cur].y;
     v1[2] = pl[j].z - pl[i_cur].z;
@@ -1036,9 +1004,7 @@ int Preprocess::plane_judge(const PointCloudXYZI &pl, vector<orgtype> &types,
   return 1;
 }
 
-bool Preprocess::edge_jump_judge(const PointCloudXYZI &pl,
-                                 vector<orgtype> &types, uint i,
-                                 Surround nor_dir) {
+bool Preprocess::edge_jump_judge(const PointCloudXYZI& pl, vector<orgtype>& types, uint i, Surround nor_dir) {
   if (nor_dir == 0) {
     if (types[i - 1].range < blind_sqr || types[i - 2].range < blind_sqr) {
       return false;

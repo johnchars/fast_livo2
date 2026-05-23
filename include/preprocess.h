@@ -23,15 +23,7 @@ using namespace std;
 
 #define IS_VALID(a) ((abs(a) > 1e8) ? true : false)
 
-enum LiDARFeature {
-  Nor,
-  Poss_Plane,
-  Real_Plane,
-  Edge_Jump,
-  Edge_Plane,
-  Wire,
-  ZeroPoint
-};
+enum LiDARFeature { Nor, Poss_Plane, Real_Plane, Edge_Jump, Edge_Plane, Wire, ZeroPoint };
 enum Surround { Prev, Next };
 enum E_jump { Nr_nor, Nr_zero, Nr_180, Nr_inf, Nr_blind };
 
@@ -53,89 +45,83 @@ struct orgtype {
 
 /*** Velodyne ***/
 namespace velodyne_ros {
-struct EIGEN_ALIGN16 Point {
-  PCL_ADD_POINT4D;
-  float intensity;
-  float time;
-  uint16_t ring;
-  EIGEN_MAKE_ALIGNED_OPERATOR_NEW
-};
+  struct EIGEN_ALIGN16 Point {
+    PCL_ADD_POINT4D;
+    float intensity;
+    float time;
+    uint16_t ring;
+    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+  };
 }  // namespace velodyne_ros
 
 POINT_CLOUD_REGISTER_POINT_STRUCT(velodyne_ros::Point,
-                                  (float, x, x)(float, y, y)(float, z, z)(
-                                      float, intensity,
-                                      intensity)(float, time, time)(uint16_t,
-                                                                    ring, ring))
+                                  (float, x, x)(float, y, y)(float, z, z)(float, intensity,
+                                                                          intensity)(float, time, time)(uint16_t, ring,
+                                                                                                        ring))
 /****************/
 
 /*** Ouster ***/
 namespace ouster_ros {
-struct EIGEN_ALIGN16 Point {
-  PCL_ADD_POINT4D;
-  float intensity;
-  std::uint32_t t;
-  std::uint16_t reflectivity;
-  uint8_t ring;
-  std::uint16_t ambient;
-  std::uint32_t range;
-  EIGEN_MAKE_ALIGNED_OPERATOR_NEW
-};
+  struct EIGEN_ALIGN16 Point {
+    PCL_ADD_POINT4D;
+    float intensity;
+    std::uint32_t t;
+    std::uint16_t reflectivity;
+    uint8_t ring;
+    std::uint16_t ambient;
+    std::uint32_t range;
+    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+  };
 }  // namespace ouster_ros
-POINT_CLOUD_REGISTER_POINT_STRUCT(
-    ouster_ros::Point,
-    (float, x, x)(float, y, y)(float, z, z)(float, intensity, intensity)(
-        std::uint32_t, t, t)(std::uint16_t, reflectivity, reflectivity)(
-        std::uint8_t, ring, ring)(std::uint16_t, ambient,
-                                  ambient)(std::uint32_t, range, range))
+POINT_CLOUD_REGISTER_POINT_STRUCT(ouster_ros::Point,
+                                  (float, x, x)(float, y, y)(float, z, z)(float, intensity, intensity)(
+                                      std::uint32_t, t, t)(std::uint16_t, reflectivity,
+                                                           reflectivity)(std::uint8_t, ring,
+                                                                         ring)(std::uint16_t, ambient,
+                                                                               ambient)(std::uint32_t, range, range))
 /****************/
 
 /*** Hesai_XT32 ***/
 namespace xt32_ros {
-struct EIGEN_ALIGN16 Point {
-  PCL_ADD_POINT4D;
-  float intensity;
-  double timestamp;
-  std::uint16_t ring;
-  EIGEN_MAKE_ALIGNED_OPERATOR_NEW
-};
+  struct EIGEN_ALIGN16 Point {
+    PCL_ADD_POINT4D;
+    float intensity;
+    double timestamp;
+    std::uint16_t ring;
+    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+  };
 }  // namespace xt32_ros
-POINT_CLOUD_REGISTER_POINT_STRUCT(
-    xt32_ros::Point,
-    (float, x, x)(float, y, y)(float, z, z)(float, intensity, intensity)(
-        double, timestamp, timestamp)(std::uint16_t, ring, ring))
+POINT_CLOUD_REGISTER_POINT_STRUCT(xt32_ros::Point, (float, x, x)(float, y, y)(float, z, z)(float, intensity, intensity)(
+                                                       double, timestamp, timestamp)(std::uint16_t, ring, ring))
 /*****************/
 
 /*** Hesai_Pandar128 ***/
 namespace Pandar128_ros {
-struct EIGEN_ALIGN16 Point {
-  PCL_ADD_POINT4D;
-  float timestamp;
-  uint8_t ring;
-  EIGEN_MAKE_ALIGNED_OPERATOR_NEW
-};
+  struct EIGEN_ALIGN16 Point {
+    PCL_ADD_POINT4D;
+    float timestamp;
+    uint8_t ring;
+    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+  };
 }  // namespace Pandar128_ros
-POINT_CLOUD_REGISTER_POINT_STRUCT(
-    Pandar128_ros::Point,
-    (float, x, x)(float, y, y)(float, z, z)(float, timestamp, timestamp))
+POINT_CLOUD_REGISTER_POINT_STRUCT(Pandar128_ros::Point,
+                                  (float, x, x)(float, y, y)(float, z, z)(float, timestamp, timestamp))
 /*****************/
 
 /*** LIVOX_MID-360 ***/
 namespace mid360_ros {
-struct EIGEN_ALIGN16 Point {
-  PCL_ADD_POINT4D;
-  float intensity;
-  std::uint8_t tag;
-  std::uint8_t line;
-  double timestamp;
-  EIGEN_MAKE_ALIGNED_OPERATOR_NEW
-};
+  struct EIGEN_ALIGN16 Point {
+    PCL_ADD_POINT4D;
+    float intensity;
+    std::uint8_t tag;
+    std::uint8_t line;
+    double timestamp;
+    EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+  };
 }  // namespace mid360_ros
-POINT_CLOUD_REGISTER_POINT_STRUCT(
-    mid360_ros::Point,
-    (float, x, x)(float, y, y)(float, z, z)(float, intensity, intensity)(
-        std::uint8_t, tag, tag)(std::uint8_t, line, line)(double, timestamp,
-                                                          timestamp))
+POINT_CLOUD_REGISTER_POINT_STRUCT(mid360_ros::Point,
+                                  (float, x, x)(float, y, y)(float, z, z)(float, intensity, intensity)(
+                                      std::uint8_t, tag, tag)(std::uint8_t, line, line)(double, timestamp, timestamp))
 /*****************/
 class Preprocess {
  public:
@@ -144,10 +130,8 @@ class Preprocess {
   Preprocess();
   ~Preprocess();
 
-  void process(const livox_ros_driver2::msg::CustomMsg::SharedPtr &msg,
-               PointCloudXYZI::Ptr &pcl_out);
-  void process(const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg,
-               PointCloudXYZI::Ptr &pcl_out);
+  void process(const livox_ros_driver2::msg::CustomMsg::SharedPtr& msg, PointCloudXYZI::Ptr& pcl_out);
+  void process(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg, PointCloudXYZI::Ptr& pcl_out);
   void set(bool feat_en, int lid_type, double bld, int pfilt_num);
 
   // sensor_msgs::msg::PointCloud2::ConstSharedPtr pointcloud;
@@ -163,23 +147,19 @@ class Preprocess {
   std::shared_ptr<rclcpp::Publisher<sensor_msgs::msg::PointCloud2>> pub_corn;
 
  private:
-  void avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr &msg);
-  void oust64_handler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg);
-  void velodyne_handler(
-      const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg);
-  void mid360_handler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg);
-  void xt32_handler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg);
-  void Pandar128_handler(
-      const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg);
-  void l515_handler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg);
-  void give_feature(PointCloudXYZI &pl, vector<orgtype> &types);
-  void pub_func(PointCloudXYZI &pl, const rclcpp::Time &ct);
-  int plane_judge(const PointCloudXYZI &pl, vector<orgtype> &types, uint i,
-                  uint &i_nex, Eigen::Vector3d &curr_direct);
-  bool small_plane(const PointCloudXYZI &pl, vector<orgtype> &types, uint i_cur,
-                   uint &i_nex, Eigen::Vector3d &curr_direct);
-  bool edge_jump_judge(const PointCloudXYZI &pl, vector<orgtype> &types, uint i,
-                       Surround nor_dir);
+  void avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr& msg);
+  void oust64_handler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg);
+  void velodyne_handler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg);
+  void mid360_handler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg);
+  void xt32_handler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg);
+  void Pandar128_handler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg);
+  void l515_handler(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg);
+  void give_feature(PointCloudXYZI& pl, vector<orgtype>& types);
+  void pub_func(PointCloudXYZI& pl, const rclcpp::Time& ct);
+  int plane_judge(const PointCloudXYZI& pl, vector<orgtype>& types, uint i, uint& i_nex, Eigen::Vector3d& curr_direct);
+  bool small_plane(const PointCloudXYZI& pl, vector<orgtype>& types, uint i_cur, uint& i_nex,
+                   Eigen::Vector3d& curr_direct);
+  bool edge_jump_judge(const PointCloudXYZI& pl, vector<orgtype>& types, uint i, Surround nor_dir);
 
   int group_size;
   double disA, disB, inf_bound;

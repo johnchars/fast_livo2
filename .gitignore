@@ -1,3 +1,4 @@
 build/*
 *.txt
 Log/*
+.clang-format

@@ -1,0 +1,72 @@
+---
+Language:        Cpp
+BasedOnStyle:    Google
+ColumnLimit:     120
+
+# 缩进设置
+IndentWidth:     2
+TabWidth:        2
+UseTab:          Never
+
+# 空格设置
+SpaceAfterCStyleCast:           true
+SpaceAfterLogicalNot:           false
+SpaceBeforeAssignmentOperators: true
+SpaceBeforeCpp11BracedList:     true
+SpaceBeforeCtorInitializerColon: true
+SpaceBeforeRangeBasedForLoopColon: true
+SpaceInEmptyBlock:              false
+SpaceInEmptyParentheses:        false
+
+# 括号设置
+BreakBeforeBraces: Attach
+BreakConstructorInitializers: BeforeComma
+AllowShortBlocksOnASingleLine: Empty
+AllowShortCaseLabelsOnASingleLine: false
+AllowShortEnumsOnASingleLine: true
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLambdasOnASingleLine: Inline
+AllowShortLoopsOnASingleLine: false
+
+# 函数相关
+NamespaceIndentation: All
+ConstructorInitializerIndentWidth: 4
+ContinuationIndentWidth: 4
+IndentCaseLabels: true
+IndentPPDirectives: None
+IndentWrappedFunctionNames: true
+
+# 指针/引用
+PointerAlignment:       Left
+ReferenceAlignment:     Left
+DerivePointerAlignment: false
+AlignAfterOpenBracket:  Align
+AlignConsecutiveAssignments: false
+AlignConsecutiveBitFields: false
+AlignConsecutiveDeclarations: false
+AlignOperands:          Align
+
+# 换行策略
+BinPackArguments:       true
+BinPackParameters:      true
+BreakBeforeBinaryOperators: NonAssignment
+BreakBeforeTernaryOperators: false
+BreakStringLiterals:    true
+
+# 包括导入
+SortIncludes:           CaseInsensitive
+IncludeBlocks:          Preserve
+
+# 注释对齐
+AlignTrailingComments:  true
+ReflowComments:         true
+CommentPragmas:         '^ IWYU pragma:|^ NOLINT'
+
+# 其他
+ForEachMacros:
+  - foreach
+  - Q_FOREACH
+  - BOOST_FOREACH
+FixNamespaceComments:   true
+SortUsingDeclarations:  true
