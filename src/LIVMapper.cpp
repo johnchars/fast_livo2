@@ -131,8 +131,8 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr &node)
   this->node->get_parameter("common.ros_driver_bug_fix", ros_driver_fix_en);
   this->node->get_parameter("common.img_en", img_en);
   this->node->get_parameter("common.lidar_en", lidar_en);
-  this->node->get_parameter("common.img_topic", img_topic);
-  this->node->get_parameter("common.enable_image_processing", enable_image_processing);
+  this->node->get_parameter("common.img_topic", img_topic); // 是否订阅图像帧
+  this->node->get_parameter("common.enable_image_processing", enable_image_processing); // 是否订阅压缩后图像帧
 
   this->node->get_parameter("vio.normal_en", normal_en);
   this->node->get_parameter("vio.inverse_composition_en", inverse_composition_en);
@@ -146,10 +146,10 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr &node)
   this->node->get_parameter("vio.patch_pyrimid_level", patch_pyrimid_level);
   this->node->get_parameter("vio.patch_size", patch_size);
   this->node->get_parameter("vio.outlier_threshold", outlier_threshold);
-  this->node->get_parameter("time_offset.exposure_time_init", exposure_time_init);
-  this->node->get_parameter("time_offset.img_time_offset", img_time_offset);
-  this->node->get_parameter("time_offset.imu_time_offset", imu_time_offset);
-  this->node->get_parameter("time_offset.lidar_time_offset", lidar_time_offset);
+  this->node->get_parameter("time_offset.exposure_time_init", exposure_time_init); // 相机曝光时间
+  this->node->get_parameter("time_offset.img_time_offset", img_time_offset); // 图像时间偏差
+  this->node->get_parameter("time_offset.imu_time_offset", imu_time_offset); // IMU时间偏差
+  this->node->get_parameter("time_offset.lidar_time_offset", lidar_time_offset); // 雷达时间偏差
   this->node->get_parameter("uav.imu_rate_odom", imu_prop_enable);
   this->node->get_parameter("uav.gravity_align_en", gravity_align_en);
 
@@ -173,9 +173,9 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr &node)
   this->node->get_parameter("pcd_save.pcd_save_en", pcd_save_en);
   this->node->get_parameter("pcd_save.colmap_output_en", colmap_output_en);
   this->node->get_parameter("pcd_save.filter_size_pcd", filter_size_pcd);
-  this->node->get_parameter("extrin_calib.extrinsic_T", extrinT);
+  this->node->get_parameter("extrin_calib.extrinsic_T", extrinT); // 雷达到IMU的平移，R是旋转
   this->node->get_parameter("extrin_calib.extrinsic_R", extrinR);
-  this->node->get_parameter("extrin_calib.Pcl", cameraextrinT);
+  this->node->get_parameter("extrin_calib.Pcl", cameraextrinT); // Pcl是相机到雷达的平移，Rcl是相机到雷达的旋转
   this->node->get_parameter("extrin_calib.Rcl", cameraextrinR);
   this->node->get_parameter("debug.plot_time", plot_time);
   this->node->get_parameter("debug.frame_cnt", frame_cnt);
@@ -313,18 +313,18 @@ void LIVMapper::initializeSubscribersAndPublishers(rclcpp::Node::SharedPtr &node
     sub_img = this->node->create_subscription<sensor_msgs::msg::Image>(
       img_topic, 200000, std::bind(&LIVMapper::img_cbk, this, std::placeholders::_1));
   }
-  pubLaserCloudFullRes = this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered", 100);
+  pubLaserCloudFullRes = this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered", 100); // 点云地图发布器
   pubNormal = this->node->create_publisher<visualization_msgs::msg::MarkerArray>("/visualization_marker", 100);
   pubSubVisualMap = this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_visual_sub_map_before", 100);
   pubLaserCloudEffect = this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_effected", 100);
-  pubLaserCloudMap = this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/Laser_map", 100);
+  // pubLaserCloudMap = this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/Laser_map", 100);
   pubOdomAftMapped = this->node->create_publisher<nav_msgs::msg::Odometry>("/aft_mapped_to_init", 10);
   pubPath = this->node->create_publisher<nav_msgs::msg::Path>("/path", 10);
   plane_pub = this->node->create_publisher<visualization_msgs::msg::Marker>("/planner_normal", 1);
   voxel_pub = this->node->create_publisher<visualization_msgs::msg::MarkerArray>("/voxels", 1);
-  pubLaserCloudDyn = this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/dyn_obj", 100);
-  pubLaserCloudDynRmed = this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/dyn_obj_removed", 100);
-  pubLaserCloudDynDbg = this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/dyn_obj_dbg_hist", 100);
+  // pubLaserCloudDyn = this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/dyn_obj", 100); // 实际未起作用
+  // pubLaserCloudDynRmed = this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/dyn_obj_removed", 100);
+  // pubLaserCloudDynDbg = this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/dyn_obj_dbg_hist", 100);
   mavros_pose_publisher = this->node->create_publisher<geometry_msgs::msg::PoseStamped>("/mavros/vision_pose/pose", 10);
   pubImage = it.advertise("/rgb_img", 1);
   pubImuPropOdom = this->node->create_publisher<nav_msgs::msg::Odometry>("/LIVO2/imu_propagate", 10000);
@@ -864,6 +864,7 @@ void LIVMapper::standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::ConstShare
   lid_raw_data_buffer.push_back(ptr);
   lid_header_time_buffer.push_back(cur_head_time);
   last_timestamp_lidar = cur_head_time;
+  RCLCPP_INFO(this->node->get_logger(), "RGBpointBodyToWorld Update lidar stamp to %.6f", last_timestamp_lidar);
 
   mtx_buffer.unlock();
   sig_buffer.notify_all();
@@ -907,6 +908,7 @@ void LIVMapper::livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::ConstShar
   lid_raw_data_buffer.push_back(ptr);
   lid_header_time_buffer.push_back(cur_head_time);
   last_timestamp_lidar = cur_head_time;
+  RCLCPP_INFO(this->node->get_logger(), "livox_pcl_cbk: Update lidar stamp to %.6f", last_timestamp_lidar);
 
   mtx_buffer.unlock();
   sig_buffer.notify_all();
@@ -1033,6 +1035,7 @@ void LIVMapper::img_cbk(const sensor_msgs::msg::Image::ConstSharedPtr &msg_in)
 
 bool LIVMapper::sync_packages(LidarMeasureGroup &meas)
 {
+  // 必须有三个传感器才能做计算
   if (lid_raw_data_buffer.empty() && lidar_en) return false;
   if (img_buffer.empty() && img_en) return false;
   if (imu_buffer.empty() && imu_en) return false;
@@ -1281,36 +1284,74 @@ void LIVMapper::publish_img_rgb(const image_transport::Publisher &pubImage, VIOM
 
 void LIVMapper::publish_frame_world(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr &pubLaserCloudFullRes, VIOManagerPtr vio_manager)
 {
+  // 检查世界坐标系下等待发布的点云是否为空，若为空则直接返回
   if (pcl_w_wait_pub->empty()) return;
+  
+  // 创建一个新的RGB点云对象，用于存储带有RGB颜色信息的点
   PointCloudXYZRGB::Ptr laserCloudWorldRGB(new PointCloudXYZRGB());
+  
+  // 检查是否启用了图像处理模式
   if (img_en)
   {
+    // 静态变量：用于计数已发布的扫描次数，控制发布频率
     static int pub_num = 1;
+    
+    // 将当前帧世界坐标系下的点云累积到 pcl_wait_pub 中
     *pcl_wait_pub += *pcl_w_wait_pub;
+    
+    // 检查是否达到了设定的发布周期（pub_scan_num 帧发布一次）
     if(pub_num == pub_scan_num)
     {
+      // 重置计数器，准备下一个周期
       pub_num = 1;
+      
+      // 获取累积点云中的总点数
       size_t size = pcl_wait_pub->points.size();
+      cout << "current pointcloud size: " << size << endl;
+      
+      // 为RGB点云预留足够的空间，避免动态扩容
       laserCloudWorldRGB->reserve(size);
+      
+      // 获取当前帧的RGB图像（注：该行被注释的代码用于曝光时间补偿）
       // double inv_expo = _state.inv_expo_time;
       cv::Mat img_rgb = vio_manager->img_rgb;
+      int out_bound, is_blind;
+      out_bound = is_blind = 0;
+      // 遍历累积的每一个点
+      bool once = true;
       for (size_t i = 0; i < size; i++)
       {
+        // 创建一个新的RGB点，初始化为当前点的XYZ坐标
         PointTypeRGB pointRGB;
         pointRGB.x = pcl_wait_pub->points[i].x;
         pointRGB.y = pcl_wait_pub->points[i].y;
         pointRGB.z = pcl_wait_pub->points[i].z;
 
+        // 从点云中获取世界坐标系下的3D点坐标
         V3D p_w(pcl_wait_pub->points[i].x, pcl_wait_pub->points[i].y, pcl_wait_pub->points[i].z);
-        V3D pf(vio_manager->new_frame_->w2f(p_w)); if (pf[2] < 0) continue;
+        
+        // 将世界坐标转换到相机坐标系 (w2f: world to frame)
+        V3D pf(vio_manager->new_frame_->w2f(p_w));
+        
+        // 检查点是否在相机前方（Z > 0），若在相机后方则跳过该点
+        if (pf[2] < 0) continue;
+        
+        // 将世界坐标投影到图像平面坐标 (w2c: world to camera image)
         V2D pc(vio_manager->new_frame_->w2c(p_w));
 
+        // 检查投影点是否在图像边界内（2D图像坐标范围），边界扩展为3像素
         if (vio_manager->new_frame_->cam_->isInFrame(pc.cast<int>(), 3)) // 100
         {
+          // 使用双线性插值从图像中获取该像素的RGB颜色值
           V3F pixel = vio_manager->getInterpolatedPixel(img_rgb, pc);
-          pointRGB.r = pixel[2];
-          pointRGB.g = pixel[1];
-          pointRGB.b = pixel[0];
+          
+          // 将图像的BGR通道（OpenCV默认格式）赋值到点的RGB颜色
+          // 注意：pixel[2]是B通道的数据，对应R; pixel[1]对应G; pixel[0]对应B
+          pointRGB.r = pixel[2];  // 红通道
+          pointRGB.g = pixel[1];  // 绿通道
+          pointRGB.b = pixel[0];  // 蓝通道
+          
+          // 注释代码：可选的曝光时间补偿（乘以逆曝光时间）和范围限制（0-255）
           // pointRGB.r = pixel[2] * inv_expo; pointRGB.g = pixel[1] * inv_expo; pointRGB.b = pixel[0] * inv_expo;
           // if (pointRGB.r > 255) pointRGB.r = 255;
           // else if (pointRGB.r < 0) pointRGB.r = 0;
@@ -1318,12 +1359,25 @@ void LIVMapper::publish_frame_world(const rclcpp::Publisher<sensor_msgs::msg::Po
           // else if (pointRGB.g < 0) pointRGB.g = 0;
           // if (pointRGB.b > 255) pointRGB.b = 255;
           // else if (pointRGB.b < 0) pointRGB.b = 0;
-          if (pf.norm() > blind_rgb_points) laserCloudWorldRGB->push_back(pointRGB);
+          
+          // 检查点距离相机的距离是否超过盲区阈值 (blind_rgb_points)，防止过近点
+          if (pf.norm() > blind_rgb_points) {laserCloudWorldRGB->push_back(pointRGB); is_blind++;}
+        } else {
+          // 如果点投影在图像边界外，则计数越界点
+          out_bound++;
+        }
+        if (once) {
+          once = false;
+          cout << "first point: " << pointRGB.x << ", " << pointRGB.y << ", " << pointRGB.z << ", "
+               << "color: " << (int)pointRGB.r << ", " << (int)pointRGB.g << ", " << (int)pointRGB.b << ", point to world: "
+               << p_w.transpose() << ", point to frame: " << pf.transpose() << ", point to cam: " << pc.transpose() << endl;
         }
       }
+      cout << "out_bound: " << out_bound << ", is_blind: " << is_blind << endl;
     }
     else
     {
+      // 若未达到发布周期，计数器加1，继续累积点云
       pub_num++;
     }
   }
@@ -1332,7 +1386,7 @@ void LIVMapper::publish_frame_world(const rclcpp::Publisher<sensor_msgs::msg::Po
   sensor_msgs::msg::PointCloud2 laserCloudmsg;
   if (img_en)
   {
-    // cout << "RGB pointcloud size: " << laserCloudWorldRGB->size() << endl;
+    cout << "RGB pointcloud size: " << laserCloudWorldRGB->size() << endl;
     pcl::toROSMsg(*laserCloudWorldRGB, laserCloudmsg);
   }
   else 
@@ -1456,6 +1510,7 @@ void LIVMapper::publish_odometry(const rclcpp::Publisher<nav_msgs::msg::Odometry
   pubOdomAftMapped->publish(odomAftMapped);
 }
 
+// 发布MAVLINK使用的位姿，主要是为了和MAVROS兼容，提供给飞控系统使用
 void LIVMapper::publish_mavros(const rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr &mavros_pose_publisher)
 {
   msg_body_pose.header.stamp = this->node->get_clock()->now();

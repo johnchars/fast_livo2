@@ -382,7 +382,7 @@ void VIOManager::retrieveFromVisualSparseMap(cv::Mat img, vector<pointWithVar> &
   // printf("A0. initial depthmap: %.6lf \n", omp_get_wtime() - ts0);
   // double ts1 = omp_get_wtime();
 
-  // printf("pg size: %zu \n", pg.size());
+  printf("pg size: %zu \n", pg.size());
 
   for (int i = 0; i < pg.size(); i++)
   {
@@ -853,7 +853,21 @@ void VIOManager::generateVisualMapPoints(cv::Mat img, vector<pointWithVar> &pg)
       }
     }
   }
-
+  // 检查有多少个grid_num的标记是TYPE_POINTCLOUD, 统计数量
+  int type_a, type_b, type_c;
+  type_a = type_b = type_c = 0;
+  for (int i = 0; i < length; i++)
+  {
+    if (grid_num[i] == TYPE_POINTCLOUD)
+    {
+      type_a++;
+    } else if (grid_num[i] == TYPE_MAP) {
+      type_b++;
+    } else {
+      type_c++;
+    }
+  }
+  std::cout << "TYPE_POINTCLOUD: " << type_a << " TYPE_MAP: " << type_b << " TYPE_UNKNOWN: " << type_c << std::endl;
   // double t_b1 = omp_get_wtime() - t0;
   // t0 = omp_get_wtime();
 
@@ -899,7 +913,7 @@ void VIOManager::generateVisualMapPoints(cv::Mat img, vector<pointWithVar> &pg)
   }
 
   // double t_b2 = omp_get_wtime() - t0;
-
+  std::cout << "length " << length << std::endl;
   printf("[ VIO ] Append %d new visual map points\n", add);
   // printf("pg.size: %d \n", pg.size());
   // printf("B1. : %.6lf \n", t_b1);
@@ -1809,7 +1823,7 @@ void VIOManager::processFrame(cv::Mat &img, vector<pointWithVar> &pg, const unor
   resetGrid();
 
   double t1 = omp_get_wtime();
-
+  std::cout << "retrieve data " << img.cols << "x" << img.rows << ", pg.size " << pg.size() << ", feat_map.size " << feat_map.size() << std::endl;
   retrieveFromVisualSparseMap(img, pg, feat_map);
 
   double t2 = omp_get_wtime();

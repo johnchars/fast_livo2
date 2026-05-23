@@ -83,6 +83,7 @@ struct LidarMeasureGroup
   PointCloudXYZI::Ptr lidar;
   PointCloudXYZI::Ptr pcl_proc_cur;
   PointCloudXYZI::Ptr pcl_proc_next;
+  // imu和image测量数据，每次LIO或VIO更新时，都会把对应时间戳的imu和image数据放入measures中，供后续处理函数调用
   deque<struct MeasureGroup> measures;
   EKF_STATE lio_vio_flg;
   int lidar_scan_index_now;

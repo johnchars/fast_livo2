@@ -16,6 +16,7 @@ template <typename T> Eigen::Matrix<T, 3, 3> Exp(const Eigen::Matrix<T, 3, 1> &&
     Eigen::Matrix<T, 3, 3> K;
     K << SKEW_SYM_MATRX(r_axis);
     /// Roderigous Tranformation
+    // Rodrigues公式 R = I + sin(theta) * K + (1 - cos(theta)) * K * K
     return Eye3 + std::sin(ang_norm) * K + (1.0 - std::cos(ang_norm)) * K * K;
   }
   else { return Eye3; }
