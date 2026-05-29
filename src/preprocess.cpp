@@ -161,7 +161,7 @@ void Preprocess::avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr
         pl_full[i].intensity = msg->points[i].reflectivity;
         pl_full[i].curvature =
             msg->points[i].offset_time / float(1000000);  // use curvature as time of each laser points
-
+        // 注释：以下代码用于补偿时间戳跳变导致的点云畸变问题，若激光雷达数据中不存在时间戳跳变问题，则可以注释掉以下代码
         if (i == 0)
           pl_full[i].curvature = fabs(pl_full[i].curvature) < 1.0 ? pl_full[i].curvature : 0.0;
         else {
@@ -172,7 +172,7 @@ void Preprocess::avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr
                                      pl_full[i].curvature :
                                      pl_full[i - 1].curvature + 0.004166667f;  // float(100/24000)
         }
-
+        // point_filter_num是点云降采样的参数，表示每隔多少个点保留一个点，若point_filter_num=1，则不进行降采样
         if (valid_num % point_filter_num == 0) {
           if (pl_full[i].x * pl_full[i].x + pl_full[i].y * pl_full[i].y + pl_full[i].z * pl_full[i].z >= blind_sqr) {
             pl_surf.push_back(pl_full[i]);

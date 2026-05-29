@@ -1,5 +1,18 @@
 /**:
   ros__parameters:
+    camera: # 合并到一个配置文件中
+      model: Pinhole
+      width: 1920
+      height: 1080
+      scale: 0.25
+      fx: 1370.3795166015625
+      fy: 1370.4425048828125
+      cx: 971.559326171875
+      cy: 545.9505004882812
+      d0: 0.0
+      d1: 0.0
+      d2: 0.0
+      d3: 0.0
     common:
       # img_topic: "/left_camera/image"
       img_topic: "/camera/camera/color/image_raw/compressed"
@@ -25,23 +38,9 @@
             1.0,0.002,-0.001] # 相机座标系到雷达座标系的旋转矩阵
       Pcl: [0.02, -0.01, -0.039]
 
-    camera: # 合并到一个配置文件中
-      model: Pinhole
-      width: 1920
-      height: 1080
-      scale: 1.0
-      fx: 1370.3795166015625
-      fy: 1370.4425048828125
-      cx: 971.559326171875
-      cy: 545.9505004882812
-      d0: 0.0
-      d1: 0.0
-      d2: 0.0
-      d3: 0.0
-
     time_offset: 
-      imu_time_offset: 0.06
-      img_time_offset: 0.1
+      imu_time_offset: 0.004
+      img_time_offset: 0.0
       exposure_time_init: 0.0
 
     preprocess:
@@ -103,7 +102,7 @@
 
     pcd_save:
       pcd_save_en: true # 定期保存地图
-      colmap_output_en: true # need to set interval = -1
+      colmap_output_en: false # need to set interval = -1
       filter_size_pcd: 0.15
       interval: -1 # 分段保存还是一次保存PCD
       # how many LiDAR frames saved in each pcd file;

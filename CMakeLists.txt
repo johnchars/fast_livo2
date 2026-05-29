@@ -47,6 +47,15 @@ include(ProcessorCount)
 ProcessorCount(N)
 message(STATUS "Processor count: ${N}")
 
+# Check for OpenMP support
+find_package(OpenMP QUIET)
+if(OpenMP_CXX_FOUND)
+  message(STATUS "OpenMP found")
+  add_compile_options(${OpenMP_CXX_FLAGS})
+else()
+  message(STATUS "OpenMP not found, proceeding without it")
+endif()
+
 # Set the number of cores for multithreading
 if(N GREATER 4)
   math(EXPR PROC_NUM "4")
@@ -59,15 +68,6 @@ elseif(N GREATER 1)
 else()
   add_definitions(-DMP_PROC_NUM=1)
   message(STATUS "Single core detected. Multithreading disabled.")
-endif()
-
-# Check for OpenMP support
-find_package(OpenMP QUIET)
-if(OpenMP_CXX_FOUND)
-  message(STATUS "OpenMP found")
-  add_compile_options(${OpenMP_CXX_FLAGS})
-else()
-  message(STATUS "OpenMP not found, proceeding without it")
 endif()
 
 # Check for mimalloc support

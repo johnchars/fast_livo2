@@ -19,6 +19,7 @@ which is included as part of this source code package.
 #include <unistd.h>
 #include <Eigen/Dense>
 #include <fstream>
+#include <list>
 #include <mutex>
 #include <rclcpp/rclcpp.hpp>
 #include <thread>
@@ -26,6 +27,9 @@ which is included as part of this source code package.
 #include <visualization_msgs/msg/marker.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 #include "common_lib.h"
+
+// LRU 体素地图容量上限（顶层体素数）
+static constexpr size_t VOXEL_MAP_CAPACITY = 50000;
 
 #define VOXELMAP_HASH_P 116101
 #define VOXELMAP_MAX_N 10000000000
@@ -179,7 +183,11 @@ class VoxelMapManager {
   VoxelMapConfig config_setting_;
   int current_frame_id_ = 0;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr voxel_map_pub_;
-  std::unordered_map<VOXEL_LOCATION, VoxelOctoTree*> voxel_map_;
+  // LRU 体素地图：cache 链表（头=最近访问，尾=最久未访问），map 存指向链表节点的迭代器
+  using LRUList = std::list<std::pair<VOXEL_LOCATION, VoxelOctoTree*>>;
+  using LRUMap = std::unordered_map<VOXEL_LOCATION, LRUList::iterator>;
+  LRUList voxel_map_cache_;
+  LRUMap voxel_map_;
 
   PointCloudXYZI::Ptr feats_undistort_;
   PointCloudXYZI::Ptr feats_down_body_;
@@ -205,8 +213,8 @@ class VoxelMapManager {
   std::vector<pointWithVar> pv_list_;
   std::vector<PointToPlane> ptpl_list_;
 
-  VoxelMapManager(VoxelMapConfig& config_setting, std::unordered_map<VOXEL_LOCATION, VoxelOctoTree*>& voxel_map)
-      : config_setting_(config_setting), voxel_map_(voxel_map) {
+  VoxelMapManager(VoxelMapConfig& config_setting)
+      : config_setting_(config_setting) {
     current_frame_id_ = 0;
     feats_undistort_.reset(new PointCloudXYZI());
     feats_down_body_.reset(new PointCloudXYZI());

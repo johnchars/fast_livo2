@@ -17,7 +17,7 @@ def generate_launch_description():
 
     #Load parameters
     avia_config_cmd = os.path.join(config_file_dir, "mid360.yaml")
-    camera_config_cmd = os.path.join(config_file_dir, "mid360.yaml")
+    camera_config_cmd = os.path.join(config_file_dir, "d435i.yaml")
 
     # Param use_rviz
     use_rviz_arg = DeclareLaunchArgument(
@@ -40,19 +40,27 @@ def generate_launch_description():
 
     # https://github.com/ros-navigation/navigation2/blob/1c68c212db01f9f75fcb8263a0fbb5dfa711bdea/nav2_bringup/launch/navigation_launch.py#L40
     use_respawn_arg = DeclareLaunchArgument(
-        'use_respawn', 
+        'use_respawn',
         default_value='True',
         description='Whether to respawn if a node crashes. Applied when composition is disabled.')
+
+    use_sim_time_arg = DeclareLaunchArgument(
+        'use_sim_time',
+        default_value='False',
+        description='Use simulation clock if true',
+    )
 
     avia_params_file = LaunchConfiguration('avia_params_file')
     camera_params_file = LaunchConfiguration('camera_params_file')
     use_respawn = LaunchConfiguration('use_respawn')
+    use_sim_time = LaunchConfiguration('use_sim_time')
 
     return LaunchDescription([
         use_rviz_arg,
         avia_config_arg,
         camera_config_arg,
         use_respawn_arg,
+        use_sim_time_arg,
 
         # play ros2 bag
         # ExecuteProcess(
@@ -68,17 +76,18 @@ def generate_launch_description():
             executable="republish",
             name="republish",
             arguments=[ # Array of strings/parametric arguments that will end up in process's argv
-                'compressed', 
+                'compressed',
                 'raw',
             ],
             remappings=[
-                ("in",  "/left_camera/image"), 
+                ("in",  "/left_camera/image"),
                 ("out", "/left_camera/image")
             ],
+            parameters=[{'use_sim_time': use_sim_time}],
             output="screen",
             respawn=use_respawn,
         ),
-        
+
         Node(
             package="fast_livo",
             executable="fastlivo_mapping",
@@ -86,7 +95,7 @@ def generate_launch_description():
             parameters=[
                 avia_params_file,
                 camera_params_file,
-                # {'use_sim_time': True},
+                {'use_sim_time': use_sim_time},
             ],
             # https://docs.ros.org/en/humble/How-To-Guides/Getting-Backtraces-in-ROS-2.html
             prefix=[
@@ -102,6 +111,7 @@ def generate_launch_description():
             executable="rviz2",
             name="rviz2",
             arguments=["-d", rviz_config_file],
+            parameters=[{'use_sim_time': use_sim_time}],
             output="screen"
         ),
     ])

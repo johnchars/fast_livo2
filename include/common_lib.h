@@ -79,15 +79,36 @@ struct LidarMeasureGroup {
   };
 };
 
+/* 携带不确定性信息的点，用于 LIO 的体素地图 EKF 更新。
+  每个 LiDAR 点在预处理后被转换为此结构，同时保存三个坐标系下的坐标、
+  各阶段协方差矩阵、叉积矩阵和局部平面法向量，供残差计算和 Jacobian 推导使用。
+*/
+
 typedef struct pointWithVar {
-  Eigen::Vector3d point_b;      // point in the lidar body frame
-  Eigen::Vector3d point_i;      // point in the imu body frame
-  Eigen::Vector3d point_w;      // point in the world frame
-  Eigen::Matrix3d var_nostate;  // the var removed the state covarience
+  Eigen::Vector3d point_b;  // 点在 LiDAR 本体坐标系下的坐标（原始测量坐标系）
+  Eigen::Vector3d point_i;  // 点在 IMU 本体坐标系下的坐标（经外参 T_il 变换后）
+  Eigen::Vector3d point_w;  // 点在世界坐标系下的坐标（经当前状态 T_wi 变换后）
+
+  // 点位置的纯几何/测量协方差（3×3），不含状态估计误差的贡献。
+  // 在 EKF 迭代中可复用，避免每次重新计算测量噪声部分。
+  Eigen::Matrix3d var_nostate;
+
+  // 点在 IMU 本体坐标系下的协方差（3×3）。
+  // 由 LiDAR 测距噪声经外参传播得到，是 var_nostate 的中间量。
   Eigen::Matrix3d body_var;
+
+  // 点在世界坐标系下的完整协方差（3×3）。
+  // 由 body_var 经当前旋转状态传播得到，用于构造 EKF 观测噪声矩阵 R。
   Eigen::Matrix3d var;
+
+  // 点坐标 point_i 的反对称叉积矩阵（skew-symmetric matrix，3×3）。
+  // 用于计算旋转 Jacobian：d(R·p)/d(δθ) = -R·[p]×，避免重复构造。
   Eigen::Matrix3d point_crossmat;
+
+  // 该点所在体素平面的单位法向量（世界坐标系），由体素内点集 PCA 估计。
+  // 点到平面残差 r = n^T · (point_w - p_map) 依赖此向量。
   Eigen::Vector3d normal;
+
   pointWithVar() {
     var_nostate = Eigen::Matrix3d::Zero();
     var = Eigen::Matrix3d::Zero();

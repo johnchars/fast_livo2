@@ -571,21 +571,29 @@ void VoxelMapManager::BuildVoxelMap() {
     VOXEL_LOCATION position((int64_t) loc_xyz[0], (int64_t) loc_xyz[1], (int64_t) loc_xyz[2]);
     auto iter = voxel_map_.find(position);
     if (iter != voxel_map_.end()) {
-      voxel_map_[position]->temp_points_.push_back(p_v);
-      voxel_map_[position]->new_points_++;
+      iter->second->second->temp_points_.push_back(p_v);
+      iter->second->second->new_points_++;
+      voxel_map_cache_.splice(voxel_map_cache_.begin(), voxel_map_cache_, iter->second);
     } else {
       VoxelOctoTree* octo_tree = new VoxelOctoTree(max_layer, 0, layer_init_num[0], max_points_num, planer_threshold);
-      voxel_map_[position] = octo_tree;
-      voxel_map_[position]->quater_length_ = voxel_size / 4;
-      voxel_map_[position]->voxel_center_[0] = (0.5 + position.x) * voxel_size;
-      voxel_map_[position]->voxel_center_[1] = (0.5 + position.y) * voxel_size;
-      voxel_map_[position]->voxel_center_[2] = (0.5 + position.z) * voxel_size;
-      voxel_map_[position]->temp_points_.push_back(p_v);
-      voxel_map_[position]->new_points_++;
-      voxel_map_[position]->layer_init_num_ = layer_init_num;
+      octo_tree->quater_length_ = voxel_size / 4;
+      octo_tree->voxel_center_[0] = (0.5 + position.x) * voxel_size;
+      octo_tree->voxel_center_[1] = (0.5 + position.y) * voxel_size;
+      octo_tree->voxel_center_[2] = (0.5 + position.z) * voxel_size;
+      octo_tree->temp_points_.push_back(p_v);
+      octo_tree->new_points_++;
+      octo_tree->layer_init_num_ = layer_init_num;
+      voxel_map_cache_.emplace_front(position, octo_tree);
+      voxel_map_.insert({position, voxel_map_cache_.begin()});
+      while (voxel_map_cache_.size() > VOXEL_MAP_CAPACITY) {
+        auto& tail = voxel_map_cache_.back();
+        delete tail.second;
+        voxel_map_.erase(tail.first);
+        voxel_map_cache_.pop_back();
+      }
     }
   }
-  for (auto iter = voxel_map_.begin(); iter != voxel_map_.end(); ++iter) {
+  for (auto iter = voxel_map_cache_.begin(); iter != voxel_map_cache_.end(); ++iter) {
     iter->second->init_octo_tree();
   }
 }
@@ -604,6 +612,8 @@ V3F VoxelMapManager::RGBFromVoxel(const V3D& input_point) {
   return RGB;
 }
 
+// 将一帧 LiDAR 点（已转换到世界坐标系）插入体素地图，并维护 LRU 淘汰策略。
+// 每次访问已有体素时将其移到链表头部；插入新体素时若超出容量则淘汰链表尾部（最久未访问）的体素。
 void VoxelMapManager::UpdateVoxelMap(const std::vector<pointWithVar>& input_points) {
   float voxel_size = config_setting_.max_voxel_size_;
   float planer_threshold = config_setting_.planner_threshold_;
@@ -623,16 +633,28 @@ void VoxelMapManager::UpdateVoxelMap(const std::vector<pointWithVar>& input_poin
     VOXEL_LOCATION position((int64_t) loc_xyz[0], (int64_t) loc_xyz[1], (int64_t) loc_xyz[2]);
     auto iter = voxel_map_.find(position);
     if (iter != voxel_map_.end()) {
-      voxel_map_[position]->UpdateOctoTree(p_v);
+      // 体素已存在：更新八叉树，并将该节点移到链表头部（标记为最近访问）
+      iter->second->second->UpdateOctoTree(p_v);
+      voxel_map_cache_.splice(voxel_map_cache_.begin(), voxel_map_cache_, iter->second);
     } else {
+      // 体素不存在：创建新八叉树并初始化几何参数
       VoxelOctoTree* octo_tree = new VoxelOctoTree(max_layer, 0, layer_init_num[0], max_points_num, planer_threshold);
-      voxel_map_[position] = octo_tree;
-      voxel_map_[position]->layer_init_num_ = layer_init_num;
-      voxel_map_[position]->quater_length_ = voxel_size / 4;
-      voxel_map_[position]->voxel_center_[0] = (0.5 + position.x) * voxel_size;
-      voxel_map_[position]->voxel_center_[1] = (0.5 + position.y) * voxel_size;
-      voxel_map_[position]->voxel_center_[2] = (0.5 + position.z) * voxel_size;
-      voxel_map_[position]->UpdateOctoTree(p_v);
+      octo_tree->layer_init_num_ = layer_init_num;
+      octo_tree->quater_length_ = voxel_size / 4;
+      octo_tree->voxel_center_[0] = (0.5 + position.x) * voxel_size;
+      octo_tree->voxel_center_[1] = (0.5 + position.y) * voxel_size;
+      octo_tree->voxel_center_[2] = (0.5 + position.z) * voxel_size;
+      octo_tree->UpdateOctoTree(p_v);
+      // 插入链表头部，并在 map 中记录迭代器
+      voxel_map_cache_.emplace_front(position, octo_tree);
+      voxel_map_.insert({position, voxel_map_cache_.begin()});
+      // 超出容量时淘汰链表尾部（最久未访问）的体素
+      while (voxel_map_cache_.size() > VOXEL_MAP_CAPACITY) {
+        auto& tail = voxel_map_cache_.back();
+        delete tail.second;
+        voxel_map_.erase(tail.first);
+        voxel_map_cache_.pop_back();
+      }
     }
   }
 }
@@ -666,7 +688,7 @@ void VoxelMapManager::BuildResidualListOMP(std::vector<pointWithVar>& pv_list, s
     VOXEL_LOCATION position((int64_t) loc_xyz[0], (int64_t) loc_xyz[1], (int64_t) loc_xyz[2]);
     auto iter = voxel_map_.find(position);
     if (iter != voxel_map_.end()) {
-      VoxelOctoTree* current_octo = iter->second;
+      VoxelOctoTree* current_octo = iter->second->second;
       PointToPlane single_ptpl;
       bool is_sucess = false;
       double prob = 0;
@@ -690,7 +712,7 @@ void VoxelMapManager::BuildResidualListOMP(std::vector<pointWithVar>& pv_list, s
         }
         auto iter_near = voxel_map_.find(near_position);
         if (iter_near != voxel_map_.end()) {
-          build_single_residual(pv, iter_near->second, 0, is_sucess, prob, single_ptpl);
+          build_single_residual(pv, iter_near->second->second, 0, is_sucess, prob, single_ptpl);
         }
       }
       if (is_sucess) {
@@ -785,7 +807,7 @@ void VoxelMapManager::pubVoxelMap() {
   visualization_msgs::msg::MarkerArray voxel_plane;
   voxel_plane.markers.reserve(1000000);
   std::vector<VoxelPlane> pub_plane_list;
-  for (auto iter = voxel_map_.begin(); iter != voxel_map_.end(); iter++) {
+  for (auto iter = voxel_map_cache_.begin(); iter != voxel_map_cache_.end(); iter++) {
     GetUpdatePlane(iter->second, config_setting_.max_layer_, pub_plane_list);
   }
   for (size_t i = 0; i < pub_plane_list.size(); i++) {
@@ -943,14 +965,13 @@ void VoxelMapManager::clearMemOutOfMap(const int& x_max, const int& x_min, const
   // double delete_time = 0;
   // double last_delete_time = 0;
   for (auto it = voxel_map_.begin(); it != voxel_map_.end();) {
-    const VOXEL_LOCATION& loc = it->first;
+    const VOXEL_LOCATION& loc = it->second->first;
     bool should_remove =
         loc.x > x_max || loc.x < x_min || loc.y > y_max || loc.y < y_min || loc.z > z_max || loc.z < z_min;
     if (should_remove) {
-      // last_delete_time = omp_get_wtime();
-      delete it->second;
+      delete it->second->second;
+      voxel_map_cache_.erase(it->second);
       it = voxel_map_.erase(it);
-      // delete_time += omp_get_wtime() - last_delete_time;
       delete_voxel_cout++;
     } else {
       ++it;

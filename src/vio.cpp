@@ -52,7 +52,7 @@ void VIOManager::initializeVIO() {
   height = cam->height();
 
   printf("width: %d, height: %d, scale: %f\n", width, height, image_resize_factor);
-  Rci = Rcl * Rli;
+  Rci = Rcl * Rli;  // T_target_source 约定方法
   Pci = Rcl * Pli + Pcl;
 
   V3D Pic;
@@ -63,9 +63,11 @@ void VIOManager::initializeVIO() {
   Jdp_dR = -Rci * tmp;
 
   if (grid_size > 10) {
+    // 指定格子大小
     grid_n_width = ceil(static_cast<double>(width / grid_size));
     grid_n_height = ceil(static_cast<double>(height / grid_size));
   } else {
+    // 指定格子行数通过行数反推格子尺寸
     grid_size = static_cast<int>(height / grid_n_height);
     grid_n_height = ceil(static_cast<double>(height / grid_size));
     grid_n_width = ceil(static_cast<double>(width / grid_size));
@@ -329,7 +331,7 @@ double VIOManager::calculateNCC(float* ref_patch, float* cur_patch, int patch_si
 }
 
 void VIOManager::retrieveFromVisualSparseMap(cv::Mat img, vector<pointWithVar>& pg,
-                                             const unordered_map<VOXEL_LOCATION, VoxelOctoTree*>& plane_map) {
+                                             const VoxelMapManager::LRUMap& plane_map) {
   if (feat_map.size() <= 0)
     return;
   double ts0 = omp_get_wtime();
@@ -553,7 +555,7 @@ void VIOManager::retrieveFromVisualSparseMap(cv::Mat img, vector<pointWithVar>& 
           auto iter = plane_map.find(sample_pos);
           if (iter != plane_map.end()) {
             VoxelOctoTree* current_octo;
-            current_octo = iter->second->find_correspond(sample_point_w);
+            current_octo = iter->second->second->find_correspond(sample_point_w);
             if (current_octo->plane_ptr_->is_plane_) {
               pointWithVar plane_center;
               VoxelPlane& plane = *current_octo->plane_ptr_;
@@ -937,7 +939,7 @@ void VIOManager::updateVisualMapPoints(cv::Mat img) {
   printf("[ VIO ] Update %d points in visual submap\n", update_num);
 }
 
-void VIOManager::updateReferencePatch(const unordered_map<VOXEL_LOCATION, VoxelOctoTree*>& plane_map) {
+void VIOManager::updateReferencePatch(const VoxelMapManager::LRUMap& plane_map) {
   if (total_points == 0)
     return;
 
@@ -965,7 +967,7 @@ void VIOManager::updateReferencePatch(const unordered_map<VOXEL_LOCATION, VoxelO
     auto iter = plane_map.find(position);
     if (iter != plane_map.end()) {
       VoxelOctoTree* current_octo;
-      current_octo = iter->second->find_correspond(p_w);
+      current_octo = iter->second->second->find_correspond(p_w);
       if (current_octo->plane_ptr_->is_plane_) {
         VoxelPlane& plane = *current_octo->plane_ptr_;
         float dis_to_plane =
@@ -1068,7 +1070,7 @@ void VIOManager::updateReferencePatch(const unordered_map<VOXEL_LOCATION, VoxelO
   }
 }
 
-void VIOManager::projectPatchFromRefToCur(const unordered_map<VOXEL_LOCATION, VoxelOctoTree*>& plane_map) {
+void VIOManager::projectPatchFromRefToCur(const VoxelMapManager::LRUMap& plane_map) {
   if (total_points == 0)
     return;
   // if(new_frame_->id_ != 2) return; //124
@@ -1757,8 +1759,8 @@ void VIOManager::dumpDataForColmap() {
   cnt++;
 }
 
-void VIOManager::processFrame(cv::Mat& img, vector<pointWithVar>& pg,
-                              const unordered_map<VOXEL_LOCATION, VoxelOctoTree*>& feat_map, double img_time) {
+void VIOManager::processFrame(cv::Mat& img, vector<pointWithVar>& pg, const VoxelMapManager::LRUMap& feat_map,
+                              double img_time) {
   if (width != img.cols || height != img.rows) {
     if (img.empty())
       printf("[ VIO ] Empty Image!\n");

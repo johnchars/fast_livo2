@@ -13,6 +13,7 @@ which is included as part of this source code package.
 #include "LIVMapper.h"
 #include <vikit/camera_loader.h>
 #include <boost/filesystem.hpp>
+#include <chrono>
 
 using namespace Sophus;
 LIVMapper::LIVMapper(rclcpp::Node::SharedPtr& node, std::string node_name, const rclcpp::NodeOptions& options)
@@ -37,7 +38,7 @@ LIVMapper::LIVMapper(rclcpp::Node::SharedPtr& node, std::string node_name, const
   pcl_wait_pub.reset(new PointCloudXYZI());
   pcl_wait_save.reset(new PointCloudXYZRGB());
   pcl_wait_save_intensity.reset(new PointCloudXYZI());
-  voxelmap_manager.reset(new VoxelMapManager(voxel_config, voxel_map));
+  voxelmap_manager.reset(new VoxelMapManager(voxel_config));
   vio_manager.reset(new VIOManager());
   root_dir = ROOT_DIR;
   initializeFiles();
@@ -295,19 +296,19 @@ void LIVMapper::initializeSubscribersAndPublishers(rclcpp::Node::SharedPtr& node
   image_transport::ImageTransport it(this->node);
   if (p_pre->lidar_type == AVIA) {
     sub_pcl = this->node->create_subscription<livox_ros_driver2::msg::CustomMsg>(
-        lid_topic, 200000, std::bind(&LIVMapper::livox_pcl_cbk, this, std::placeholders::_1));
+        lid_topic, 20000, std::bind(&LIVMapper::livox_pcl_cbk, this, std::placeholders::_1));
   } else {
     sub_pcl = this->node->create_subscription<sensor_msgs::msg::PointCloud2>(
-        lid_topic, 200000, std::bind(&LIVMapper::standard_pcl_cbk, this, std::placeholders::_1));
+        lid_topic, 20000, std::bind(&LIVMapper::standard_pcl_cbk, this, std::placeholders::_1));
   }
   sub_imu = this->node->create_subscription<sensor_msgs::msg::Imu>(
-      imu_topic, 200000, std::bind(&LIVMapper::imu_cbk, this, std::placeholders::_1));
+      imu_topic, 20000, std::bind(&LIVMapper::imu_cbk, this, std::placeholders::_1));
   if (enable_image_processing) {
     sub_img_compressed = this->node->create_subscription<sensor_msgs::msg::CompressedImage>(
-        img_topic, 200000, std::bind(&LIVMapper::jpeg_callback, this, std::placeholders::_1));
+        img_topic, 20000, std::bind(&LIVMapper::jpeg_callback, this, std::placeholders::_1));
   } else {
     sub_img = this->node->create_subscription<sensor_msgs::msg::Image>(
-        img_topic, 200000, std::bind(&LIVMapper::img_cbk, this, std::placeholders::_1));
+        img_topic, 20000, std::bind(&LIVMapper::img_cbk, this, std::placeholders::_1));
   }
   pubLaserCloudFullRes =
       this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered", 100);  // 点云地图发布器
@@ -338,9 +339,19 @@ void LIVMapper::jpeg_callback(const sensor_msgs::msg::CompressedImage::SharedPtr
     RCLCPP_DEBUG(node->get_logger(), "Image processing disabled in config");
     return;
   }
+  static auto last_jpeg_cbk_time = std::chrono::time_point<std::chrono::steady_clock>{};
+  auto jpeg_cbk_now = std::chrono::steady_clock::now();
+  if (last_jpeg_cbk_time != std::chrono::time_point<std::chrono::steady_clock>{}) {
+    double interval_ms = std::chrono::duration<double, std::milli>(jpeg_cbk_now - last_jpeg_cbk_time).count();
+    RCLCPP_INFO(node->get_logger(), "[jpeg_callback] interval: %.3f ms", interval_ms);
+  }
+  last_jpeg_cbk_time = jpeg_cbk_now;
   try {
     // Decode JPEG image
+    auto t_decode = std::chrono::steady_clock::now();
     cv::Mat image = cv::imdecode(cv::Mat(msg->data), cv::IMREAD_COLOR);
+    double decode_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_decode).count();
+    RCLCPP_INFO(node->get_logger(), "[jpeg_callback] imdecode: %.3f ms", decode_ms);
     if (image.empty()) {
       RCLCPP_ERROR(node->get_logger(), "Failed to decode JPEG image");
       return;
@@ -670,7 +681,7 @@ void LIVMapper::savePCD() {
 }
 
 void LIVMapper::run(rclcpp::Node::SharedPtr& node) {
-  rclcpp::Rate rate(5000);
+  rclcpp::Rate rate(1000);
   while (rclcpp::ok()) {
     rclcpp::spin_some(this->node);
     if (!sync_packages(LidarMeasures)) {
@@ -821,6 +832,13 @@ void LIVMapper::RGBpointBodyToWorld(PointType const* const pi, PointType* const 
 void LIVMapper::standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg) {
   if (!lidar_en)
     return;
+  static auto last_std_pcl_cbk_time = std::chrono::time_point<std::chrono::steady_clock>{};
+  auto std_pcl_cbk_now = std::chrono::steady_clock::now();
+  if (last_std_pcl_cbk_time != std::chrono::time_point<std::chrono::steady_clock>{}) {
+    double interval_ms = std::chrono::duration<double, std::milli>(std_pcl_cbk_now - last_std_pcl_cbk_time).count();
+    RCLCPP_INFO(this->node->get_logger(), "[standard_pcl_cbk] interval: %.3f ms", interval_ms);
+  }
+  last_std_pcl_cbk_time = std_pcl_cbk_now;
   mtx_buffer.lock();
 
   double cur_head_time = stamp2Sec(msg->header.stamp) + lidar_time_offset;
@@ -844,6 +862,14 @@ void LIVMapper::standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::ConstShare
 void LIVMapper::livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::ConstSharedPtr& msg_in) {
   if (!lidar_en)
     return;
+  static auto last_livox_cbk_time = std::chrono::time_point<std::chrono::steady_clock>{};
+  auto livox_cbk_now = std::chrono::steady_clock::now();
+  if (last_livox_cbk_time != std::chrono::time_point<std::chrono::steady_clock>{}) {
+    double interval_ms = std::chrono::duration<double, std::milli>(livox_cbk_now - last_livox_cbk_time).count();
+    RCLCPP_INFO(this->node->get_logger(), "[livox_pcl_cbk] interval: %.3f ms", interval_ms);
+  }
+  last_livox_cbk_time = livox_cbk_now;
+  double latency = (this->node->now() - msg_in->header.stamp).seconds();
   mtx_buffer.lock();
   livox_ros_driver2::msg::CustomMsg::SharedPtr msg(new livox_ros_driver2::msg::CustomMsg(*msg_in));
   // if ((abs(stamp2Sec(msg->header.stamp) - last_timestamp_lidar) > 0.2 && last_timestamp_lidar > 0) || sync_jump_flag)
@@ -854,8 +880,9 @@ void LIVMapper::livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::ConstShar
   // }
   if (abs(last_timestamp_imu - stamp2Sec(msg->header.stamp)) > 1.0 && !imu_buffer.empty()) {
     double timediff_imu_wrt_lidar = last_timestamp_imu - stamp2Sec(msg->header.stamp);
-    RCLCPP_INFO(this->node->get_logger(), "\033[95mSelf sync IMU and LiDAR, HARD time lag is %.10lf \n\033[0m",
-                timediff_imu_wrt_lidar - 0.100);
+    RCLCPP_INFO(this->node->get_logger(),
+                "\033[95mSelf sync IMU and LiDAR, message latency is %.10lf, HARD time lag is %.10lf \n\033[0m",
+                latency, timediff_imu_wrt_lidar - 0.100);
     // imu_time_offset = timediff_imu_wrt_lidar;
   }
 
@@ -890,14 +917,22 @@ void LIVMapper::imu_cbk(const sensor_msgs::msg::Imu::ConstSharedPtr& msg_in) {
 
   if (last_timestamp_lidar < 0.0)
     return;
+  static auto last_imu_cbk_time = std::chrono::time_point<std::chrono::steady_clock>{};
+  auto now = std::chrono::steady_clock::now();
+  if (last_imu_cbk_time != std::chrono::time_point<std::chrono::steady_clock>{}) {
+    double interval_ms = std::chrono::duration<double, std::milli>(now - last_imu_cbk_time).count();
+    RCLCPP_INFO(this->node->get_logger(), "[imu_cbk] interval: %.3f ms", interval_ms);
+  }
+  last_imu_cbk_time = now;
+  double latency = (this->node->now() - msg_in->header.stamp).seconds();
   RCLCPP_INFO(this->node->get_logger(), "get imu at time: %.6f", stamp2Sec(msg_in->header.stamp));
   sensor_msgs::msg::Imu::SharedPtr msg(new sensor_msgs::msg::Imu(*msg_in));
   msg->header.stamp = sec2Stamp(stamp2Sec(msg->header.stamp) - imu_time_offset);
   double timestamp = stamp2Sec(msg->header.stamp);
 
   if (fabs(last_timestamp_lidar - timestamp) > 0.5 && (!ros_driver_fix_en)) {
-    RCLCPP_WARN(this->node->get_logger(), "IMU and LiDAR not synced! delta time: %lf .\n",
-                last_timestamp_lidar - timestamp);
+    RCLCPP_WARN(this->node->get_logger(), "IMU and LiDAR not synced!, message latency: %.10lf delta time: %lf .\n",
+                latency, last_timestamp_lidar - timestamp);
   }
 
   if (ros_driver_fix_en)
@@ -935,6 +970,9 @@ void LIVMapper::imu_cbk(const sensor_msgs::msg::Imu::ConstSharedPtr& msg_in) {
     mtx_buffer_imu_prop.unlock();
   }
   sig_buffer.notify_all();
+  double cost =
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - now).count() / 1e6;
+  RCLCPP_INFO(this->node->get_logger(), "IMU callback cost: %.3f milliseconds", cost);
 }
 
 cv::Mat LIVMapper::getImageFromMsg(const sensor_msgs::msg::Image::ConstSharedPtr& img_msg) {
@@ -951,6 +989,13 @@ void LIVMapper::img_cbk(const sensor_msgs::msg::Image::ConstSharedPtr& msg_in) {
     RCLCPP_DEBUG(node->get_logger(), "Skipping raw image processing");
     return;
   }
+  static auto last_img_cbk_time = std::chrono::time_point<std::chrono::steady_clock>{};
+  auto img_cbk_now = std::chrono::steady_clock::now();
+  if (last_img_cbk_time != std::chrono::time_point<std::chrono::steady_clock>{}) {
+    double interval_ms = std::chrono::duration<double, std::milli>(img_cbk_now - last_img_cbk_time).count();
+    RCLCPP_INFO(this->node->get_logger(), "[img_cbk] interval: %.3f ms", interval_ms);
+  }
+  last_img_cbk_time = img_cbk_now;
   sensor_msgs::msg::Image::SharedPtr msg(new sensor_msgs::msg::Image(*msg_in));
   // if ((abs(stamp2Sec(msg->header.stamp) - last_timestamp_img) > 0.2 && last_timestamp_img > 0) || sync_jump_flag)
   // {
@@ -989,7 +1034,10 @@ void LIVMapper::img_cbk(const sensor_msgs::msg::Image::ConstSharedPtr& msg_in) {
     return;
   }
 
+  auto t_decode = std::chrono::steady_clock::now();
   cv::Mat img_cur = getImageFromMsg(msg);
+  double decode_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_decode).count();
+  RCLCPP_INFO(this->node->get_logger(), "[img_cbk] toCvCopy: %.3f ms", decode_ms);
   img_buffer.push_back(img_cur);
   img_time_buffer.push_back(img_time_correct);
 
