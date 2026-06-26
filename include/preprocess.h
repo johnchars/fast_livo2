@@ -23,23 +23,46 @@ using namespace std;
 
 #define IS_VALID(a) ((abs(a) > 1e8) ? true : false)
 
-enum LiDARFeature { Nor, Poss_Plane, Real_Plane, Edge_Jump, Edge_Plane, Wire, ZeroPoint };
-enum Surround { Prev, Next };
-enum E_jump { Nr_nor, Nr_zero, Nr_180, Nr_inf, Nr_blind };
+// 点的特征类型
+enum LiDARFeature {
+  Nor,         // 普通点
+  Poss_Plane,  // 可能的平面点
+  Real_Plane,  // 确认的平面点
+  Edge_Jump,   // 深度跳变点,可能是边缘点法向量不易计算
+  Edge_Plane,  // 边缘-平面交界点
+  Wire,        // 线状结构点
+  ZeroPoint    // 零距离/无效点
+};
 
+// 邻域方向
+enum Surround {
+  Prev,  // 前一个点
+  Next   // 后一个点
+};
+
+// 跳变类型（相邻点间的距离/角度变化情况）
+enum E_jump {
+  Nr_nor,   // 正常，无跳变
+  Nr_zero,  // 距离为零
+  Nr_180,   // 角度约180°（背向）
+  Nr_inf,   // 距离无穷大（超出量程）
+  Nr_blind  // 盲区内（距离过近）
+};
+
+// 单个激光点的预处理中间状态
 struct orgtype {
-  double range;
-  double dista;
-  double angle[2];
-  double intersect;
-  E_jump edj[2];
-  LiDARFeature ftype;
+  double range;      // 点到激光雷达的水平距离
+  double dista;      // 与相邻点的距离平方
+  double angle[2];   // 与前/后邻点的夹角（[0]=Prev, [1]=Next）
+  double intersect;  // 前后邻点方向向量的余弦值，用于判断是否近似共线
+  E_jump edj[2];     // 前/后方向的跳变类型（[Prev], [Next]）
+  LiDARFeature ftype; // 最终判定的特征类型
   orgtype() {
     range = 0;
-    edj[Prev] = Nr_nor;
+    edj[Prev] = Nr_nor;  // 默认前后均无跳变
     edj[Next] = Nr_nor;
-    ftype = Nor;
-    intersect = 2;
+    ftype = Nor;         // 默认为普通点
+    intersect = 2;       // 初始化为大于1的值，表示未计算（cos值域[-1,1]）
   }
 };
 
@@ -135,9 +158,9 @@ class Preprocess {
   void set(bool feat_en, int lid_type, double bld, int pfilt_num);
 
   // sensor_msgs::msg::PointCloud2::ConstSharedPtr pointcloud;
-  PointCloudXYZI pl_full, pl_corn, pl_surf;
-  PointCloudXYZI pl_buff[128];  // maximum 128 line lidar
-  vector<orgtype> typess[128];  // maximum 128 line lidar
+  PointCloudXYZI pl_full, pl_corn, pl_surf;  // pl_full: 全部点, pl_corn: 角点, pl_surf: 平面点
+  PointCloudXYZI pl_buff[128];               // maximum 128 line lidar
+  vector<orgtype> typess[128];               // maximum 128 line lidar
   int lidar_type, point_filter_num, N_SCANS;
 
   double blind, blind_sqr;

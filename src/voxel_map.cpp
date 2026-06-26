@@ -11,8 +11,15 @@ which is included as part of this source code package.
 */
 
 #include "voxel_map.h"
+#include <chrono>
 
 using namespace Eigen;
+
+namespace {
+double ToMilliseconds(const std::chrono::steady_clock::duration& duration) {
+  return std::chrono::duration<double, std::milli>(duration).count();
+}
+}  // namespace
 
 void calcBodyCov(Eigen::Vector3d& pb, const float range_inc, const float degree_inc, Eigen::Matrix3d& cov) {
   if (pb[2] == 0)
@@ -334,6 +341,7 @@ VoxelOctoTree* VoxelOctoTree::Insert(const pointWithVar& pv) {
 }
 
 void VoxelMapManager::StateEstimation(StatesGroup& state_propagat) {
+  auto estimation_begin = std::chrono::steady_clock::now();
   cross_mat_list_.clear();
   cross_mat_list_.reserve(feats_down_size_);
   body_cov_list_.clear();
@@ -343,6 +351,7 @@ void VoxelMapManager::StateEstimation(StatesGroup& state_propagat) {
   // ekf_time = 0.0;
   // double t0 = omp_get_wtime();
 
+  auto build_cov_begin = std::chrono::steady_clock::now();
   for (size_t i = 0; i < feats_down_body_->size(); i++) {
     V3D point_this(feats_down_body_->points[i].x, feats_down_body_->points[i].y, feats_down_body_->points[i].z);
     if (point_this[2] == 0) {
@@ -356,6 +365,7 @@ void VoxelMapManager::StateEstimation(StatesGroup& state_propagat) {
     point_crossmat << SKEW_SYM_MATRX(point_this);
     cross_mat_list_.push_back(point_crossmat);
   }
+  auto build_cov_end = std::chrono::steady_clock::now();
 
   vector<pointWithVar>().swap(pv_list_);
   pv_list_.resize(feats_down_size_);
@@ -366,11 +376,26 @@ void VoxelMapManager::StateEstimation(StatesGroup& state_propagat) {
   H_T_H.setZero();
   I_STATE.setIdentity();
 
+  double transform_world_ms = 0.0;
+  double point_var_ms = 0.0;
+  double residual_build_ms = 0.0;
+  double residual_sum_ms = 0.0;
+  double jacobian_ms = 0.0;
+  double solve_update_ms = 0.0;
+  int iterations_used = 0;
+
   bool flg_EKF_inited, flg_EKF_converged, EKF_stop_flg = 0;
   for (int iterCount = 0; iterCount < config_setting_.max_iterations_; iterCount++) {
+    iterations_used = iterCount + 1;
     double total_residual = 0.0;
+
+    auto transform_world_begin = std::chrono::steady_clock::now();
     pcl::PointCloud<pcl::PointXYZI>::Ptr world_lidar(new pcl::PointCloud<pcl::PointXYZI>);
     TransformLidar(state_.rot_end, state_.pos_end, feats_down_body_, world_lidar);
+    auto transform_world_end = std::chrono::steady_clock::now();
+    transform_world_ms += ToMilliseconds(transform_world_end - transform_world_begin);
+
+    auto point_var_begin = std::chrono::steady_clock::now();
     M3D rot_var = state_.cov.block<3, 3>(0, 0);
     M3D t_var = state_.cov.block<3, 3>(3, 3);
     for (size_t i = 0; i < feats_down_body_->size(); i++) {
@@ -385,24 +410,34 @@ void VoxelMapManager::StateEstimation(StatesGroup& state_propagat) {
       pv.var = cov;
       pv.body_var = body_cov_list_[i];
     }
+    auto point_var_end = std::chrono::steady_clock::now();
+    point_var_ms += ToMilliseconds(point_var_end - point_var_begin);
+
     ptpl_list_.clear();
 
     // double t1 = omp_get_wtime();
 
+    auto residual_build_begin = std::chrono::steady_clock::now();
     BuildResidualListOMP(pv_list_, ptpl_list_);
+    auto residual_build_end = std::chrono::steady_clock::now();
+    residual_build_ms += ToMilliseconds(residual_build_end - residual_build_begin);
 
     // build_residual_time += omp_get_wtime() - t1;
 
+    auto residual_sum_begin = std::chrono::steady_clock::now();
     for (int i = 0; i < ptpl_list_.size(); i++) {
       total_residual += fabs(ptpl_list_[i].dis_to_plane_);
     }
     effct_feat_num_ = ptpl_list_.size();
+    auto residual_sum_end = std::chrono::steady_clock::now();
+    residual_sum_ms += ToMilliseconds(residual_sum_end - residual_sum_begin);
     cout << "[ LIO ] Raw feature num: " << feats_undistort_->size() << ", downsampled feature num:" << feats_down_size_
          << " effective feature num: " << effct_feat_num_ << " average residual: " << total_residual / effct_feat_num_
          << endl;
 
     /*** Computation of Measuremnt Jacobian matrix H and measurents covarience
      * ***/
+    auto jacobian_begin = std::chrono::steady_clock::now();
     MatrixXd Hsub(effct_feat_num_, 6);
     MatrixXd Hsub_T_R_inv(6, effct_feat_num_);
     VectorXd R_inv(effct_feat_num_);
@@ -454,9 +489,13 @@ void VoxelMapManager::StateEstimation(StatesGroup& state_propagat) {
           ptpl_list_[i].normal_[1] * R_inv(i), ptpl_list_[i].normal_[2] * R_inv(i);
       meas_vec(i) = -ptpl_list_[i].dis_to_plane_;
     }
+    auto jacobian_end = std::chrono::steady_clock::now();
+    jacobian_ms += ToMilliseconds(jacobian_end - jacobian_begin);
+
     EKF_stop_flg = false;
     flg_EKF_converged = false;
     /*** Iterative Kalman Filter Update ***/
+    auto solve_update_begin = std::chrono::steady_clock::now();
     MatrixXd K(DIM_STATE, effct_feat_num_);
     // auto &&Hsub_T = Hsub.transpose();
     auto&& HTz = Hsub_T_R_inv * meas_vec;
@@ -500,9 +539,17 @@ void VoxelMapManager::StateEstimation(StatesGroup& state_propagat) {
       // VD(DIM_STATE) P_diag = _state.cov.diagonal();
       EKF_stop_flg = true;
     }
+    auto solve_update_end = std::chrono::steady_clock::now();
+    solve_update_ms += ToMilliseconds(solve_update_end - solve_update_begin);
     if (EKF_stop_flg)
       break;
   }
+
+  RCLCPP_INFO(rclcpp::get_logger("voxel_map"),
+              "[StateEstimation] build_cov: %.3f ms, transform_world: %.3f ms, point_var: %.3f ms, residual_build: %.3f ms, residual_sum: %.3f ms, jacobian: %.3f ms, solve_update: %.3f ms, iterations: %d, total: %.3f ms",
+              ToMilliseconds(build_cov_end - build_cov_begin), transform_world_ms, point_var_ms, residual_build_ms,
+              residual_sum_ms, jacobian_ms, solve_update_ms, iterations_used,
+              ToMilliseconds(std::chrono::steady_clock::now() - estimation_begin));
 
   // double t2 = omp_get_wtime();
   // scan_count++;

@@ -71,10 +71,11 @@
 
     publish:
       dense_map_en: true
-      pub_effect_point_en: false 
+      pub_effect_point_en: false
       pub_plane_en: false
       pub_scan_num: 1
       blind_rgb_points: 0.0
+      pub_voxel_size: 0.0  # intensity点云发布前的体素滤波分辨率(m), 0表示不滤波
 
     evo:
       seq_name: "CBD_Building_01"

@@ -30,7 +30,7 @@ AllowShortLambdasOnASingleLine: Inline
 AllowShortLoopsOnASingleLine: false
 
 # 函数相关
-NamespaceIndentation: All
+NamespaceIndentation: None
 ConstructorInitializerIndentWidth: 4
 ContinuationIndentWidth: 4
 IndentCaseLabels: true

@@ -42,6 +42,7 @@ enum LID_TYPE { AVIA = 1, VELO16 = 2, OUST64 = 3, L515 = 4, XT32 = 5, PANDAR128 
 enum SLAM_MODE { ONLY_LO = 0, ONLY_LIO = 1, LIVO = 2 };
 enum EKF_STATE { WAIT = 0, VIO = 1, LIO = 2, LO = 3 };
 
+// 包含图像和一组imu测量数据
 struct MeasureGroup {
   double vio_time;
   double lio_time;

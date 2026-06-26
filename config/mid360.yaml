@@ -1,18 +1,5 @@
 /**:
   ros__parameters:
-    camera: # 合并到一个配置文件中
-      model: Pinhole
-      width: 1920
-      height: 1080
-      scale: 0.25
-      fx: 1370.3795166015625
-      fy: 1370.4425048828125
-      cx: 971.559326171875
-      cy: 545.9505004882812
-      d0: 0.0
-      d1: 0.0
-      d2: 0.0
-      d3: 0.0
     common:
       # img_topic: "/left_camera/image"
       img_topic: "/camera/camera/color/image_raw/compressed"
@@ -24,22 +11,26 @@
       ros_driver_bug_fix: false
       enable_image_processing: true # 订阅压缩后的图像数据
     extrin_calib:
-      extrinsic_T: [0.011, 0.0233, -0.04412] # imu到雷达的相对位置 使用的官方标定结果
+      extrinsic_T: [-0.011, -0.02329, 0.04412] # 雷达到IMU的相对位置 使用的官方标定结果
       extrinsic_R: [1.0, 0.0, 0.0,
                     0.0, 1.0, 0.0,
                     0.0, 0.0, 1.0]
       # Rcl: [1.0,0.0,0.0,
       #       0.0,1.0,0.0,
-      #       0.0,0.0,1.0] # 相机座标系到雷达座标系的旋转矩阵
+      #       0.0,0.0,1.0] # 相机坐标系到雷达坐标系的旋转矩阵
       # Pcl: [0.04, 0.0,-0.055]
 
-      Rcl: [0.002,-1.0,-0.008,
-            -0.001,0.008,-1.0,
-            1.0,0.002,-0.001] # 相机座标系到雷达座标系的旋转矩阵
-      Pcl: [0.02, -0.01, -0.039]
+      # Rcl: [0.006239,-0.999363,0.035133,
+      #       0.013967,-0.035043,-0.999288,
+      #       0.999883,0.006725,0.013740] # 雷达坐标系到相机坐标系的旋转矩阵
+      # Pcl: [-0.069445, -0.158808, 0.400747]
+      Rcl: [-0.318233, -0.947970,  0.008974,
+            -0.250533,  0.074967, -0.965201,
+            0.914309, -0.309407, -0.261354]
+      Pcl: [0.030504,  1.372550,  0.409528]
 
     time_offset: 
-      imu_time_offset: 0.004
+      imu_time_offset: 0.002
       img_time_offset: 0.0
       exposure_time_init: 0.0
 
@@ -64,7 +55,7 @@
 
     imu:
       imu_en: true
-      imu_int_frame: 30
+      imu_int_frame: 100
       acc_cov: 0.8 # 0.2
       gyr_cov: 0.5 # 0.5
       b_acc_cov: 0.001 # 0.1
@@ -75,7 +66,7 @@
       dept_err: 0.02
       beam_err: 0.15
       min_eigen_value: 0.0025 # 0.005
-      voxel_size: 0.5
+      voxel_size: 0.2
       max_layer: 2
       max_points_num: 50
       layer_init_num: [5, 5, 5, 5, 5]
@@ -91,8 +82,8 @@
 
     publish:
       dense_map_en: true
-      pub_effect_point_en: true 
-      pub_plane_en: true
+      pub_effect_point_en: false 
+      pub_plane_en: false
       pub_scan_num: 1
       blind_rgb_points: 0.0
 

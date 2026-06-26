@@ -10,10 +10,29 @@ This file is subject to the terms and conditions outlined in the 'LICENSE' file,
 which is included as part of this source code package.
 */
 
-#include "LIVMapper.h"
 #include <vikit/camera_loader.h>
 #include <boost/filesystem.hpp>
 #include <chrono>
+#include <sstream>
+#include "LIVMapper.h"
+
+namespace {
+std::string FormatVector(const std::vector<double>& values) {
+  std::ostringstream oss;
+  oss << "[";
+  for (size_t index = 0; index < values.size(); ++index) {
+    if (index > 0)
+      oss << ", ";
+    oss << values[index];
+  }
+  oss << "]";
+  return oss.str();
+}
+
+double ToMilliseconds(const std::chrono::steady_clock::duration& duration) {
+  return std::chrono::duration<double, std::milli>(duration).count();
+}
+}  // namespace
 
 using namespace Sophus;
 LIVMapper::LIVMapper(rclcpp::Node::SharedPtr& node, std::string node_name, const rclcpp::NodeOptions& options)
@@ -75,8 +94,8 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr& node) {
   try_declare.template operator()<bool>("vio.raycast_en", false);
   try_declare.template operator()<bool>("vio.exposure_estimate_en", true);
   try_declare.template operator()<double>("vio.inv_expo_cov", 0.1);
-  try_declare.template operator()<int>("vio.grid_size", 5);
-  try_declare.template operator()<int>("vio.grid_n_height", 17);
+  try_declare.template operator()<int>("vio.grid_size", 5);       // 图像分割格子的格子大小，单位为像素
+  try_declare.template operator()<int>("vio.grid_n_height", 17);  // 图像分割后格子的行数, grid_size<10生效
   try_declare.template operator()<int>("vio.patch_pyrimid_level", 4);
   try_declare.template operator()<int>("vio.patch_size", 8);
   try_declare.template operator()<int>("vio.outlier_threshold", 100);
@@ -89,6 +108,8 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr& node) {
   try_declare.template operator()<bool>("evo.pose_output_en", false);
   try_declare.template operator()<double>("imu.gyr_cov", 1.0);
   try_declare.template operator()<double>("imu.acc_cov", 1.0);
+  try_declare.template operator()<double>("imu.b_acc_cov", 0.0001);
+  try_declare.template operator()<double>("imu.b_gyr_cov", 0.0001);
   try_declare.template operator()<int>("imu.imu_int_frame", 30);
   try_declare.template operator()<bool>("imu.imu_en", true);
   try_declare.template operator()<bool>("imu.gravity_est_en", true);
@@ -105,6 +126,7 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr& node) {
   try_declare.template operator()<bool>("pcd_save.pcd_save_en", false);
   try_declare.template operator()<bool>("pcd_save.colmap_output_en", false);
   try_declare.template operator()<double>("pcd_save.filter_size_pcd", 0.5);
+  try_declare.template operator()<double>("publish.pub_voxel_size", 0.0);
   try_declare.template operator()<vector<double>>("extrin_calib.extrinsic_T", vector<double> {});
   try_declare.template operator()<vector<double>>("extrin_calib.extrinsic_R", vector<double> {});
   try_declare.template operator()<vector<double>>("extrin_calib.Pcl", vector<double> {});
@@ -149,12 +171,16 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr& node) {
   this->node->get_parameter("evo.pose_output_en", pose_output_en);
   this->node->get_parameter("imu.gyr_cov", gyr_cov);
   this->node->get_parameter("imu.acc_cov", acc_cov);
+  this->node->get_parameter("imu.b_acc_cov", b_acc_cov);
+  this->node->get_parameter("imu.b_gyr_cov", b_gyr_cov);
   this->node->get_parameter("imu.imu_int_frame", imu_int_frame);
   this->node->get_parameter("imu.imu_en", imu_en);
   this->node->get_parameter("imu.gravity_est_en", gravity_est_en);
   this->node->get_parameter("imu.ba_bg_est_en", ba_bg_est_en);
 
   this->node->get_parameter("preprocess.blind", p_pre->blind);
+  p_pre->blind_sqr = p_pre->blind * p_pre->blind;
+  RCLCPP_INFO(this->node->get_logger(), "Set preprocess blind to %.12g", p_pre->blind);
   this->node->get_parameter("preprocess.filter_size_surf", filter_size_surf_min);
   this->node->get_parameter("preprocess.lidar_type", p_pre->lidar_type);
   this->node->get_parameter("preprocess.scan_line", p_pre->N_SCANS);
@@ -165,6 +191,7 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr& node) {
   this->node->get_parameter("pcd_save.pcd_save_en", pcd_save_en);
   this->node->get_parameter("pcd_save.colmap_output_en", colmap_output_en);
   this->node->get_parameter("pcd_save.filter_size_pcd", filter_size_pcd);
+  this->node->get_parameter("publish.pub_voxel_size", pub_voxel_size);
   this->node->get_parameter("extrin_calib.extrinsic_T", extrinT);  // 雷达到IMU的平移，R是旋转
   this->node->get_parameter("extrin_calib.extrinsic_R", extrinR);
   this->node->get_parameter("extrin_calib.Pcl", cameraextrinT);  // Pcl是相机到雷达的平移，Rcl是相机到雷达的旋转
@@ -176,6 +203,90 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr& node) {
   this->node->get_parameter("publish.pub_scan_num", pub_scan_num);
   this->node->get_parameter("publish.pub_effect_point_en", pub_effect_point_en);
   this->node->get_parameter("publish.dense_map_en", dense_map_en);
+
+  logLoadedParameters();
+}
+
+void LIVMapper::logLoadedParameters() const {
+  auto logger = this->node->get_logger();
+
+  RCLCPP_INFO(logger, "Loaded parameters:");
+  RCLCPP_INFO(logger, "  [common]");
+  RCLCPP_INFO(logger, "    common.lid_topic: %s", lid_topic.c_str());
+  RCLCPP_INFO(logger, "    common.imu_topic: %s", imu_topic.c_str());
+  RCLCPP_INFO(logger, "    common.ros_driver_bug_fix: %s", ros_driver_fix_en ? "true" : "false");
+  RCLCPP_INFO(logger, "    common.img_en: %d", img_en);
+  RCLCPP_INFO(logger, "    common.lidar_en: %d", lidar_en);
+  RCLCPP_INFO(logger, "    common.img_topic: %s", img_topic.c_str());
+  RCLCPP_INFO(logger, "    common.enable_image_processing: %s", enable_image_processing ? "true" : "false");
+
+  RCLCPP_INFO(logger, "  [vio]");
+  RCLCPP_INFO(logger, "    vio.normal_en: %s", normal_en ? "true" : "false");
+  RCLCPP_INFO(logger, "    vio.inverse_composition_en: %s", inverse_composition_en ? "true" : "false");
+  RCLCPP_INFO(logger, "    vio.max_iterations: %d", max_iterations);
+  RCLCPP_INFO(logger, "    vio.img_point_cov: %d", IMG_POINT_COV);
+  RCLCPP_INFO(logger, "    vio.raycast_en: %s", raycast_en ? "true" : "false");
+  RCLCPP_INFO(logger, "    vio.exposure_estimate_en: %s", exposure_estimate_en ? "true" : "false");
+  RCLCPP_INFO(logger, "    vio.inv_expo_cov: %.12g", inv_expo_cov);
+  RCLCPP_INFO(logger, "    vio.grid_size: %d", grid_size);
+  RCLCPP_INFO(logger, "    vio.grid_n_height: %d", grid_n_height);
+  RCLCPP_INFO(logger, "    vio.patch_pyrimid_level: %d", patch_pyrimid_level);
+  RCLCPP_INFO(logger, "    vio.patch_size: %d", patch_size);
+  RCLCPP_INFO(logger, "    vio.outlier_threshold: %d", outlier_threshold);
+
+  RCLCPP_INFO(logger, "  [time_offset]");
+  RCLCPP_INFO(logger, "    time_offset.exposure_time_init: %.12g", exposure_time_init);
+  RCLCPP_INFO(logger, "    time_offset.img_time_offset: %.12g", img_time_offset);
+  RCLCPP_INFO(logger, "    time_offset.imu_time_offset: %.12g", imu_time_offset);
+  RCLCPP_INFO(logger, "    time_offset.lidar_time_offset: %.12g", lidar_time_offset);
+
+  RCLCPP_INFO(logger, "  [uav]");
+  RCLCPP_INFO(logger, "    uav.imu_rate_odom: %s", imu_prop_enable ? "true" : "false");
+  RCLCPP_INFO(logger, "    uav.gravity_align_en: %s", gravity_align_en ? "true" : "false");
+
+  RCLCPP_INFO(logger, "  [evo]");
+  RCLCPP_INFO(logger, "    evo.seq_name: %s", seq_name.c_str());
+  RCLCPP_INFO(logger, "    evo.pose_output_en: %s", pose_output_en ? "true" : "false");
+
+  RCLCPP_INFO(logger, "  [imu]");
+  RCLCPP_INFO(logger, "    imu.gyr_cov: %.12g", gyr_cov);
+  RCLCPP_INFO(logger, "    imu.acc_cov: %.12g", acc_cov);
+  RCLCPP_INFO(logger, "    imu.b_acc_cov: %.12g", b_acc_cov);
+  RCLCPP_INFO(logger, "    imu.b_gyr_cov: %.12g", b_gyr_cov);
+  RCLCPP_INFO(logger, "    imu.imu_int_frame: %d", imu_int_frame);
+  RCLCPP_INFO(logger, "    imu.imu_en: %s", imu_en ? "true" : "false");
+  RCLCPP_INFO(logger, "    imu.gravity_est_en: %s", gravity_est_en ? "true" : "false");
+  RCLCPP_INFO(logger, "    imu.ba_bg_est_en: %s", ba_bg_est_en ? "true" : "false");
+
+  RCLCPP_INFO(logger, "  [preprocess]");
+  RCLCPP_INFO(logger, "    preprocess.blind: %.12g", p_pre->blind);
+  RCLCPP_INFO(logger, "    preprocess.filter_size_surf: %.12g", filter_size_surf_min);
+  RCLCPP_INFO(logger, "    preprocess.lidar_type: %d", p_pre->lidar_type);
+  RCLCPP_INFO(logger, "    preprocess.scan_line: %d", p_pre->N_SCANS);
+  RCLCPP_INFO(logger, "    preprocess.point_filter_num: %d", p_pre->point_filter_num);
+  RCLCPP_INFO(logger, "    preprocess.feature_extract_enabled: %s", p_pre->feature_enabled ? "true" : "false");
+
+  RCLCPP_INFO(logger, "  [pcd_save]");
+  RCLCPP_INFO(logger, "    pcd_save.interval: %d", pcd_save_interval);
+  RCLCPP_INFO(logger, "    pcd_save.pcd_save_en: %s", pcd_save_en ? "true" : "false");
+  RCLCPP_INFO(logger, "    pcd_save.colmap_output_en: %s", colmap_output_en ? "true" : "false");
+  RCLCPP_INFO(logger, "    pcd_save.filter_size_pcd: %.12g", filter_size_pcd);
+
+  RCLCPP_INFO(logger, "  [extrin_calib]");
+  RCLCPP_INFO(logger, "    extrin_calib.extrinsic_T: %s", FormatVector(extrinT).c_str());
+  RCLCPP_INFO(logger, "    extrin_calib.extrinsic_R: %s", FormatVector(extrinR).c_str());
+  RCLCPP_INFO(logger, "    extrin_calib.Pcl: %s", FormatVector(cameraextrinT).c_str());
+  RCLCPP_INFO(logger, "    extrin_calib.Rcl: %s", FormatVector(cameraextrinR).c_str());
+
+  RCLCPP_INFO(logger, "  [debug]");
+  RCLCPP_INFO(logger, "    debug.plot_time: %.12g", plot_time);
+  RCLCPP_INFO(logger, "    debug.frame_cnt: %d", frame_cnt);
+
+  RCLCPP_INFO(logger, "  [publish]");
+  RCLCPP_INFO(logger, "    publish.blind_rgb_points: %.12g", blind_rgb_points);
+  RCLCPP_INFO(logger, "    publish.pub_scan_num: %d", pub_scan_num);
+  RCLCPP_INFO(logger, "    publish.pub_effect_point_en: %s", pub_effect_point_en ? "true" : "false");
+  RCLCPP_INFO(logger, "    publish.dense_map_en: %s", dense_map_en ? "true" : "false");
 }
 
 void LIVMapper::initializeComponents(rclcpp::Node::SharedPtr& node) {
@@ -218,8 +329,8 @@ void LIVMapper::initializeComponents(rclcpp::Node::SharedPtr& node) {
   p_imu->set_gyr_cov_scale(V3D(gyr_cov, gyr_cov, gyr_cov));
   p_imu->set_acc_cov_scale(V3D(acc_cov, acc_cov, acc_cov));
   p_imu->set_inv_expo_cov(inv_expo_cov);
-  p_imu->set_gyr_bias_cov(V3D(0.0001, 0.0001, 0.0001));
-  p_imu->set_acc_bias_cov(V3D(0.0001, 0.0001, 0.0001));
+  p_imu->set_gyr_bias_cov(V3D(b_gyr_cov, b_gyr_cov, b_gyr_cov));
+  p_imu->set_acc_bias_cov(V3D(b_acc_cov, b_acc_cov, b_acc_cov));
   p_imu->set_imu_init_frame_num(imu_int_frame);
 
   if (!imu_en)
@@ -312,6 +423,9 @@ void LIVMapper::initializeSubscribersAndPublishers(rclcpp::Node::SharedPtr& node
   }
   pubLaserCloudFullRes =
       this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered", 100);  // 点云地图发布器
+  pubLaserCloudIntensity =
+      this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered_intensity", 100);
+  pubLaserCloudRGB = this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered_rgb", 100);
   pubNormal = this->node->create_publisher<visualization_msgs::msg::MarkerArray>("/visualization_marker", 100);
   pubSubVisualMap = this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_visual_sub_map_before", 100);
   pubLaserCloudEffect = this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_effected", 100);
@@ -339,9 +453,9 @@ void LIVMapper::jpeg_callback(const sensor_msgs::msg::CompressedImage::SharedPtr
     RCLCPP_DEBUG(node->get_logger(), "Image processing disabled in config");
     return;
   }
-  static auto last_jpeg_cbk_time = std::chrono::time_point<std::chrono::steady_clock>{};
+  static auto last_jpeg_cbk_time = std::chrono::time_point<std::chrono::steady_clock> {};
   auto jpeg_cbk_now = std::chrono::steady_clock::now();
-  if (last_jpeg_cbk_time != std::chrono::time_point<std::chrono::steady_clock>{}) {
+  if (last_jpeg_cbk_time != std::chrono::time_point<std::chrono::steady_clock> {}) {
     double interval_ms = std::chrono::duration<double, std::milli>(jpeg_cbk_now - last_jpeg_cbk_time).count();
     RCLCPP_INFO(node->get_logger(), "[jpeg_callback] interval: %.3f ms", interval_ms);
   }
@@ -429,13 +543,19 @@ void LIVMapper::processImu() {
 }
 
 void LIVMapper::stateEstimationAndMapping() {
+  auto stage_begin = std::chrono::steady_clock::now();
   switch (LidarMeasures.lio_vio_flg) {
     case VIO:
       handleVIO();
+      RCLCPP_INFO(this->node->get_logger(), "[stateEstimationAndMapping] mode=VIO total: %.3f ms",
+                  ToMilliseconds(std::chrono::steady_clock::now() - stage_begin));
       break;
     case LIO:
     case LO:
       handleLIO();
+      RCLCPP_INFO(this->node->get_logger(), "[stateEstimationAndMapping] mode=%s total: %.3f ms",
+                  LidarMeasures.lio_vio_flg == LIO ? "LIO" : "LO",
+                  ToMilliseconds(std::chrono::steady_clock::now() - stage_begin));
       break;
   }
 }
@@ -482,7 +602,7 @@ void LIVMapper::handleVIO() {
   //   visual_sub_map->push_back(temp_map);
   // }
 
-  publish_frame_world(pubLaserCloudFullRes, vio_manager);
+  publish_frame_world(pubLaserCloudFullRes, pubLaserCloudIntensity, pubLaserCloudRGB, vio_manager);
   publish_img_rgb(pubImage, vio_manager);
 
   euler_cur = RotMtoEuler(_state.rot_end);
@@ -493,6 +613,7 @@ void LIVMapper::handleVIO() {
 }
 
 void LIVMapper::handleLIO() {
+  auto handle_lio_begin = std::chrono::steady_clock::now();
   euler_cur = RotMtoEuler(_state.rot_end);
   fout_pre << setw(20) << LidarMeasures.last_lio_update_time - _first_lidar_time << " " << euler_cur.transpose() * 57.3
            << " " << _state.pos_end.transpose() << " " << _state.vel_end.transpose() << " " << _state.bias_g.transpose()
@@ -505,25 +626,35 @@ void LIVMapper::handleLIO() {
 
   double t0 = omp_get_wtime();
 
+  auto downsample_begin = std::chrono::steady_clock::now();
   downSizeFilterSurf.setInputCloud(feats_undistort);
   downSizeFilterSurf.filter(*feats_down_body);
+  auto downsample_end = std::chrono::steady_clock::now();
 
   double t_down = omp_get_wtime();
 
   feats_down_size = feats_down_body->points.size();
   voxelmap_manager->feats_down_body_ = feats_down_body;
+  auto transform_begin = std::chrono::steady_clock::now();
   transformLidar(_state.rot_end, _state.pos_end, feats_down_body, feats_down_world);
+  auto transform_end = std::chrono::steady_clock::now();
   voxelmap_manager->feats_down_world_ = feats_down_world;
   voxelmap_manager->feats_down_size_ = feats_down_size;
 
   if (!lidar_map_inited) {
     lidar_map_inited = true;
+    auto build_map_begin = std::chrono::steady_clock::now();
     voxelmap_manager->BuildVoxelMap();
+    auto build_map_end = std::chrono::steady_clock::now();
+    RCLCPP_INFO(this->node->get_logger(), "[handleLIO] BuildVoxelMap: %.3f ms",
+                ToMilliseconds(build_map_end - build_map_begin));
   }
 
   double t1 = omp_get_wtime();
 
+  auto state_estimation_begin = std::chrono::steady_clock::now();
   voxelmap_manager->StateEstimation(state_propagat);
+  auto state_estimation_end = std::chrono::steady_clock::now();
   _state = voxelmap_manager->state_;
   _pv_list = voxelmap_manager->pv_list_;
 
@@ -559,10 +690,13 @@ void LIVMapper::handleLIO() {
 
   euler_cur = RotMtoEuler(_state.rot_end);
   geoQuat = tf::createQuaternionMsgFromRollPitchYaw(euler_cur(0), euler_cur(1), euler_cur(2));
+  auto publish_odom_begin = std::chrono::steady_clock::now();
   publish_odometry(pubOdomAftMapped);
+  auto publish_odom_end = std::chrono::steady_clock::now();
 
   double t3 = omp_get_wtime();
 
+  auto world_lidar_begin = std::chrono::steady_clock::now();
   PointCloudXYZI::Ptr world_lidar(new PointCloudXYZI());
   transformLidar(_state.rot_end, _state.pos_end, feats_down_body, world_lidar);
   for (size_t i = 0; i < world_lidar->points.size(); i++) {
@@ -575,33 +709,57 @@ void LIVMapper::handleLIO() {
           + _state.cov.block<3, 3>(3, 3);
     voxelmap_manager->pv_list_[i].var = var;
   }
+  auto world_lidar_end = std::chrono::steady_clock::now();
+
+  auto update_voxel_begin = std::chrono::steady_clock::now();
   voxelmap_manager->UpdateVoxelMap(voxelmap_manager->pv_list_);
+  auto update_voxel_end = std::chrono::steady_clock::now();
   std::cout << "[ LIO ] Update Voxel Map" << std::endl;
   _pv_list = voxelmap_manager->pv_list_;
 
   double t4 = omp_get_wtime();
 
+  auto sliding_begin = std::chrono::steady_clock::now();
   if (voxelmap_manager->config_setting_.map_sliding_en) {
     voxelmap_manager->mapSliding();
   }
-
+  auto sliding_end = std::chrono::steady_clock::now();
   PointCloudXYZI::Ptr laserCloudFullRes(dense_map_en ? feats_undistort : feats_down_body);
   int size = laserCloudFullRes->points.size();
   PointCloudXYZI::Ptr laserCloudWorld(new PointCloudXYZI(size, 1));
 
+  auto publish_cloud_prep_begin = std::chrono::steady_clock::now();
   for (int i = 0; i < size; i++) {
     RGBpointBodyToWorld(&laserCloudFullRes->points[i], &laserCloudWorld->points[i]);
   }
   *pcl_w_wait_pub = *laserCloudWorld;
+  auto publish_cloud_prep_end = std::chrono::steady_clock::now();
 
+  auto publish_begin = std::chrono::steady_clock::now();
   if (!img_en)
-    publish_frame_world(pubLaserCloudFullRes, vio_manager);
+    publish_frame_world(pubLaserCloudFullRes, pubLaserCloudIntensity, pubLaserCloudRGB, vio_manager);
   if (pub_effect_point_en)
     publish_effect_world(pubLaserCloudEffect, voxelmap_manager->ptpl_list_);
+  const auto pub_end = std::chrono::steady_clock::now();
+  RCLCPP_INFO(this->node->get_logger(), "[handleLIO] publish_effect_world: %.3f ms",
+              ToMilliseconds(pub_end - sliding_end));
   if (voxelmap_manager->config_setting_.is_pub_plane_map_)
     voxelmap_manager->pubVoxelMap();
   publish_path(pubPath);
   publish_mavros(mavros_pose_publisher);
+  auto publish_end = std::chrono::steady_clock::now();
+
+  RCLCPP_INFO(
+      this->node->get_logger(),
+      "[handleLIO] downsample: %.3f ms, transform_feats: %.3f ms, state_estimation: %.3f ms, publish_odom: %.3f ms, "
+      "world_lidar: %.3f ms, update_voxel: %.3f ms, map_sliding: %.3f ms, publish_prep: %.3f ms, publish: %.3f ms, "
+      "total: %.3f ms",
+      ToMilliseconds(downsample_end - downsample_begin), ToMilliseconds(transform_end - transform_begin),
+      ToMilliseconds(state_estimation_end - state_estimation_begin),
+      ToMilliseconds(publish_odom_end - publish_odom_begin), ToMilliseconds(world_lidar_end - world_lidar_begin),
+      ToMilliseconds(update_voxel_end - update_voxel_begin), ToMilliseconds(sliding_end - sliding_begin),
+      ToMilliseconds(publish_cloud_prep_end - publish_cloud_prep_begin), ToMilliseconds(publish_end - publish_begin),
+      ToMilliseconds(std::chrono::steady_clock::now() - handle_lio_begin));
 
   frame_num++;
   aver_time_consu = aver_time_consu * (frame_num - 1) / frame_num + (t4 - t0) / frame_num;
@@ -683,18 +841,52 @@ void LIVMapper::savePCD() {
 void LIVMapper::run(rclcpp::Node::SharedPtr& node) {
   rclcpp::Rate rate(1000);
   while (rclcpp::ok()) {
+    auto loop_begin = std::chrono::steady_clock::now();
+
+    auto spin_begin = std::chrono::steady_clock::now();
     rclcpp::spin_some(this->node);
-    if (!sync_packages(LidarMeasures)) {
+    auto spin_end = std::chrono::steady_clock::now();
+
+    auto sync_begin = std::chrono::steady_clock::now();
+    bool synced = sync_packages(LidarMeasures);
+    auto sync_end = std::chrono::steady_clock::now();
+    if (!synced) {
+      double spin_ms = ToMilliseconds(spin_end - spin_begin);
+      double sync_ms = ToMilliseconds(sync_end - sync_begin);
+      double loop_ms = ToMilliseconds(sync_end - loop_begin);
+      if (spin_ms > 100) {
+        RCLCPP_INFO(this->node->get_logger(),
+                    "[run] spin_some: %.3f ms, sync_packages: %.3f ms (not ready), buffers lidar=%zu imu=%zu img=%zu, "
+                    "loop: %.3f ms",
+                    spin_ms, sync_ms, lid_raw_data_buffer.size(), imu_buffer.size(), img_buffer.size(), loop_ms);
+      }
       rate.sleep();
       continue;
     }
+
+    auto first_frame_begin = std::chrono::steady_clock::now();
     handleFirstFrame();
+    auto first_frame_end = std::chrono::steady_clock::now();
 
+    auto imu_begin = std::chrono::steady_clock::now();
     processImu();
+    auto imu_end = std::chrono::steady_clock::now();
 
-    // if (!p_imu->imu_time_init) continue;
-
+    auto mapping_begin = std::chrono::steady_clock::now();
     stateEstimationAndMapping();
+    auto mapping_end = std::chrono::steady_clock::now();
+
+    double spin_ms = ToMilliseconds(spin_end - spin_begin);
+    double sync_ms = ToMilliseconds(sync_end - sync_begin);
+    double first_frame_ms = ToMilliseconds(first_frame_end - first_frame_begin);
+    double imu_ms = ToMilliseconds(imu_end - imu_begin);
+    double mapping_ms = ToMilliseconds(mapping_end - mapping_begin);
+    double loop_ms = ToMilliseconds(mapping_end - loop_begin);
+    RCLCPP_INFO(this->node->get_logger(),
+                "[run] spin_some: %.3f ms, sync_packages: %.3f ms, handleFirstFrame: %.3f ms, processImu: %.3f ms, "
+                "stateEstimationAndMapping: %.3f ms, buffers lidar=%zu imu=%zu img=%zu, loop: %.3f ms",
+                spin_ms, sync_ms, first_frame_ms, imu_ms, mapping_ms, lid_raw_data_buffer.size(), imu_buffer.size(),
+                img_buffer.size(), loop_ms);
   }
   savePCD();
 }
@@ -832,16 +1024,28 @@ void LIVMapper::RGBpointBodyToWorld(PointType const* const pi, PointType* const 
 void LIVMapper::standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg) {
   if (!lidar_en)
     return;
-  static auto last_std_pcl_cbk_time = std::chrono::time_point<std::chrono::steady_clock>{};
+  static auto last_std_pcl_cbk_time = std::chrono::time_point<std::chrono::steady_clock> {};
+  static double last_std_lidar_header_time = -1.0;
   auto std_pcl_cbk_now = std::chrono::steady_clock::now();
-  if (last_std_pcl_cbk_time != std::chrono::time_point<std::chrono::steady_clock>{}) {
+  if (last_std_pcl_cbk_time != std::chrono::time_point<std::chrono::steady_clock> {}) {
     double interval_ms = std::chrono::duration<double, std::milli>(std_pcl_cbk_now - last_std_pcl_cbk_time).count();
-    RCLCPP_INFO(this->node->get_logger(), "[standard_pcl_cbk] interval: %.3f ms", interval_ms);
+    RCLCPP_INFO(this->node->get_logger(), "[standard_pcl_cbk] arrival interval: %.3f ms", interval_ms);
   }
   last_std_pcl_cbk_time = std_pcl_cbk_now;
-  mtx_buffer.lock();
 
   double cur_head_time = stamp2Sec(msg->header.stamp) + lidar_time_offset;
+  if (last_std_lidar_header_time >= 0.0) {
+    RCLCPP_INFO(this->node->get_logger(), "[standard_pcl_cbk] lidar header interval: %.3f ms",
+                (cur_head_time - last_std_lidar_header_time) * 1000.0);
+  }
+  last_std_lidar_header_time = cur_head_time;
+
+  auto wait_begin = std::chrono::steady_clock::now();
+  mtx_buffer.lock();
+  auto lock_acquired = std::chrono::steady_clock::now();
+  RCLCPP_INFO(this->node->get_logger(), "[standard_pcl_cbk] mtx_buffer wait: %.3f ms",
+              ToMilliseconds(lock_acquired - wait_begin));
+
   // cout<<"got feature"<<endl;
   if (cur_head_time < last_timestamp_lidar) {
     RCLCPP_ERROR(this->node->get_logger(), "lidar loop back, clear buffer");
@@ -854,23 +1058,43 @@ void LIVMapper::standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::ConstShare
   lid_header_time_buffer.push_back(cur_head_time);
   last_timestamp_lidar = cur_head_time;
   RCLCPP_INFO(this->node->get_logger(), "RGBpointBodyToWorld Update lidar stamp to %.6f", last_timestamp_lidar);
+  RCLCPP_INFO(this->node->get_logger(), "[standard_pcl_cbk] buffers lidar=%zu imu=%zu img=%zu",
+              lid_raw_data_buffer.size(), imu_buffer.size(), img_buffer.size());
 
+  auto unlock_time = std::chrono::steady_clock::now();
+  RCLCPP_INFO(this->node->get_logger(), "[standard_pcl_cbk] mtx_buffer hold: %.3f ms",
+              ToMilliseconds(unlock_time - lock_acquired));
   mtx_buffer.unlock();
   sig_buffer.notify_all();
 }
 
 void LIVMapper::livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::ConstSharedPtr& msg_in) {
-  if (!lidar_en)
+  if (!lidar_en) {
+    // TODO 第一次打印提示日志
     return;
-  static auto last_livox_cbk_time = std::chrono::time_point<std::chrono::steady_clock>{};
+  }
+  static auto last_livox_cbk_time = std::chrono::time_point<std::chrono::steady_clock> {};
+  static double last_livox_header_time = -1.0;
   auto livox_cbk_now = std::chrono::steady_clock::now();
-  if (last_livox_cbk_time != std::chrono::time_point<std::chrono::steady_clock>{}) {
+  if (last_livox_cbk_time != std::chrono::time_point<std::chrono::steady_clock> {}) {
     double interval_ms = std::chrono::duration<double, std::milli>(livox_cbk_now - last_livox_cbk_time).count();
-    RCLCPP_INFO(this->node->get_logger(), "[livox_pcl_cbk] interval: %.3f ms", interval_ms);
+    RCLCPP_INFO(this->node->get_logger(), "[livox_pcl_cbk] arrival interval: %.3f ms", interval_ms);
   }
   last_livox_cbk_time = livox_cbk_now;
   double latency = (this->node->now() - msg_in->header.stamp).seconds();
+  double cur_head_time = stamp2Sec(msg_in->header.stamp);
+  if (last_livox_header_time >= 0.0) {
+    RCLCPP_INFO(this->node->get_logger(), "[livox_pcl_cbk] lidar header interval: %.3f ms",
+                (cur_head_time - last_livox_header_time) * 1000.0);
+  }
+  last_livox_header_time = cur_head_time;
+
+  auto wait_begin = std::chrono::steady_clock::now();
   mtx_buffer.lock();
+  auto lock_acquired = std::chrono::steady_clock::now();
+  RCLCPP_INFO(this->node->get_logger(), "[livox_pcl_cbk] mtx_buffer wait: %.3f ms",
+              ToMilliseconds(lock_acquired - wait_begin));
+
   livox_ros_driver2::msg::CustomMsg::SharedPtr msg(new livox_ros_driver2::msg::CustomMsg(*msg_in));
   // if ((abs(stamp2Sec(msg->header.stamp) - last_timestamp_lidar) > 0.2 && last_timestamp_lidar > 0) || sync_jump_flag)
   // {
@@ -886,18 +1110,21 @@ void LIVMapper::livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::ConstShar
     // imu_time_offset = timediff_imu_wrt_lidar;
   }
 
-  double cur_head_time = stamp2Sec(msg->header.stamp);
   RCLCPP_INFO(this->node->get_logger(), "Get LiDAR, its header time: %.6f", cur_head_time);
   if (cur_head_time < last_timestamp_lidar) {
     RCLCPP_ERROR(this->node->get_logger(), "lidar loop back, clear buffer");
     lid_raw_data_buffer.clear();
   }
   RCLCPP_INFO(this->node->get_logger(), "get point cloud at time: %.6f", stamp2Sec(msg->header.stamp));
+  // 格式转换并做体素滤波
   PointCloudXYZI::Ptr ptr(new PointCloudXYZI());
   p_pre->process(msg, ptr);
 
   if (!ptr || ptr->empty()) {
     RCLCPP_ERROR(this->node->get_logger(), "Received an empty point cloud");
+    auto unlock_time = std::chrono::steady_clock::now();
+    RCLCPP_INFO(this->node->get_logger(), "[livox_pcl_cbk] mtx_buffer hold: %.3f ms",
+                ToMilliseconds(unlock_time - lock_acquired));
     mtx_buffer.unlock();
     return;
   }
@@ -906,7 +1133,12 @@ void LIVMapper::livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::ConstShar
   lid_header_time_buffer.push_back(cur_head_time);
   last_timestamp_lidar = cur_head_time;
   RCLCPP_INFO(this->node->get_logger(), "livox_pcl_cbk: Update lidar stamp to %.6f", last_timestamp_lidar);
+  RCLCPP_INFO(this->node->get_logger(), "[livox_pcl_cbk] buffers lidar=%zu imu=%zu img=%zu", lid_raw_data_buffer.size(),
+              imu_buffer.size(), img_buffer.size());
 
+  auto unlock_time = std::chrono::steady_clock::now();
+  RCLCPP_INFO(this->node->get_logger(), "[livox_pcl_cbk] mtx_buffer hold: %.3f ms",
+              ToMilliseconds(unlock_time - lock_acquired));
   mtx_buffer.unlock();
   sig_buffer.notify_all();
 }
@@ -917,15 +1149,15 @@ void LIVMapper::imu_cbk(const sensor_msgs::msg::Imu::ConstSharedPtr& msg_in) {
 
   if (last_timestamp_lidar < 0.0)
     return;
-  static auto last_imu_cbk_time = std::chrono::time_point<std::chrono::steady_clock>{};
+  static auto last_imu_cbk_time = std::chrono::time_point<std::chrono::steady_clock> {};
   auto now = std::chrono::steady_clock::now();
-  if (last_imu_cbk_time != std::chrono::time_point<std::chrono::steady_clock>{}) {
+  if (last_imu_cbk_time != std::chrono::time_point<std::chrono::steady_clock> {}) {
     double interval_ms = std::chrono::duration<double, std::milli>(now - last_imu_cbk_time).count();
     RCLCPP_INFO(this->node->get_logger(), "[imu_cbk] interval: %.3f ms", interval_ms);
   }
   last_imu_cbk_time = now;
   double latency = (this->node->now() - msg_in->header.stamp).seconds();
-  RCLCPP_INFO(this->node->get_logger(), "get imu at time: %.6f", stamp2Sec(msg_in->header.stamp));
+  // RCLCPP_INFO(this->node->get_logger(), "get imu at time: %.6f", stamp2Sec(msg_in->header.stamp));
   sensor_msgs::msg::Imu::SharedPtr msg(new sensor_msgs::msg::Imu(*msg_in));
   msg->header.stamp = sec2Stamp(stamp2Sec(msg->header.stamp) - imu_time_offset);
   double timestamp = stamp2Sec(msg->header.stamp);
@@ -939,9 +1171,19 @@ void LIVMapper::imu_cbk(const sensor_msgs::msg::Imu::ConstSharedPtr& msg_in) {
     timestamp += std::round(last_timestamp_lidar - timestamp);
   msg->header.stamp = sec2Stamp(timestamp);
 
+  auto wait_begin = std::chrono::steady_clock::now();
   mtx_buffer.lock();
+  auto lock_acquired = std::chrono::steady_clock::now();
+  double wait_buffer = ToMilliseconds(lock_acquired - wait_begin);
+  if (wait_buffer > 2) {
+    RCLCPP_INFO(this->node->get_logger(), "[imu_cbk] mtx_buffer wait: %.3f ms", wait_buffer);
+  }
 
   if (last_timestamp_imu > 0.0 && timestamp < last_timestamp_imu) {
+    double unlock_time = ToMilliseconds(std::chrono::steady_clock::now() - lock_acquired);
+    if (unlock_time > 2) {
+      RCLCPP_INFO(this->node->get_logger(), "[imu_cbk] mtx_buffer hold: %.3f ms", unlock_time);
+    }
     mtx_buffer.unlock();
     sig_buffer.notify_all();
     RCLCPP_ERROR(this->node->get_logger(), "imu loop back, offset: %lf \n", last_timestamp_imu - timestamp);
@@ -950,6 +1192,10 @@ void LIVMapper::imu_cbk(const sensor_msgs::msg::Imu::ConstSharedPtr& msg_in) {
 
   if (last_timestamp_imu > 0.0 && timestamp > last_timestamp_imu + 0.2) {
     RCLCPP_WARN(this->node->get_logger(), "imu time stamp Jumps %0.4lf seconds \n", timestamp - last_timestamp_imu);
+    double wait_mutex_cost = ToMilliseconds(std::chrono::steady_clock::now() - lock_acquired);
+    if (wait_mutex_cost > 1) {
+      RCLCPP_INFO(this->node->get_logger(), "[imu_cbk] mtx_buffer hold: %.3f ms", wait_mutex_cost);
+    }
     mtx_buffer.unlock();
     sig_buffer.notify_all();
     return;
@@ -958,7 +1204,13 @@ void LIVMapper::imu_cbk(const sensor_msgs::msg::Imu::ConstSharedPtr& msg_in) {
   last_timestamp_imu = timestamp;
 
   imu_buffer.push_back(msg);
-  cout << "got imu: " << timestamp << " imu size " << imu_buffer.size() << endl;
+  cout << std::fixed << std::setprecision(9) << "got imu: " << timestamp << ", imu size " << imu_buffer.size() << endl;
+  double hold_mutex_duration = ToMilliseconds(std::chrono::steady_clock::now() - lock_acquired);
+  if (hold_mutex_duration > 2) {
+    RCLCPP_INFO(this->node->get_logger(), "[imu_cbk] buffers lidar=%zu imu=%zu img=%zu", lid_raw_data_buffer.size(),
+                imu_buffer.size(), img_buffer.size());
+    RCLCPP_INFO(this->node->get_logger(), "[imu_cbk] mtx_buffer hold: %.3f ms", hold_mutex_duration);
+  }
   mtx_buffer.unlock();
   if (imu_prop_enable) {
     mtx_buffer_imu_prop.lock();
@@ -970,9 +1222,10 @@ void LIVMapper::imu_cbk(const sensor_msgs::msg::Imu::ConstSharedPtr& msg_in) {
     mtx_buffer_imu_prop.unlock();
   }
   sig_buffer.notify_all();
-  double cost =
-      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - now).count() / 1e6;
-  RCLCPP_INFO(this->node->get_logger(), "IMU callback cost: %.3f milliseconds", cost);
+  double cost_ms = ToMilliseconds(std::chrono::steady_clock::now() - now);
+  if (cost_ms > 1) {
+    RCLCPP_INFO(this->node->get_logger(), "IMU callback cost: %.3f milliseconds", cost_ms);
+  }
 }
 
 cv::Mat LIVMapper::getImageFromMsg(const sensor_msgs::msg::Image::ConstSharedPtr& img_msg) {
@@ -989,11 +1242,12 @@ void LIVMapper::img_cbk(const sensor_msgs::msg::Image::ConstSharedPtr& msg_in) {
     RCLCPP_DEBUG(node->get_logger(), "Skipping raw image processing");
     return;
   }
-  static auto last_img_cbk_time = std::chrono::time_point<std::chrono::steady_clock>{};
+  static auto last_img_cbk_time = std::chrono::time_point<std::chrono::steady_clock> {};
   auto img_cbk_now = std::chrono::steady_clock::now();
-  if (last_img_cbk_time != std::chrono::time_point<std::chrono::steady_clock>{}) {
+  if (last_img_cbk_time != std::chrono::time_point<std::chrono::steady_clock> {}) {
     double interval_ms = std::chrono::duration<double, std::milli>(img_cbk_now - last_img_cbk_time).count();
-    RCLCPP_INFO(this->node->get_logger(), "[img_cbk] interval: %.3f ms", interval_ms);
+    if (interval_ms > 5)
+      RCLCPP_INFO(this->node->get_logger(), "[img_cbk] interval: %.3f ms", interval_ms);
   }
   last_img_cbk_time = img_cbk_now;
   sensor_msgs::msg::Image::SharedPtr msg(new sensor_msgs::msg::Image(*msg_in));
@@ -1023,12 +1277,19 @@ void LIVMapper::img_cbk(const sensor_msgs::msg::Image::ConstSharedPtr& msg_in) {
     return;
   }
 
+  auto wait_begin = std::chrono::steady_clock::now();
   mtx_buffer.lock();
+  auto lock_acquired = std::chrono::steady_clock::now();
+  RCLCPP_INFO(this->node->get_logger(), "[img_cbk] mtx_buffer wait: %.3f ms",
+              ToMilliseconds(lock_acquired - wait_begin));
 
   double img_time_correct = msg_header_time;  // last_timestamp_lidar + 0.105;
 
   if (img_time_correct - last_timestamp_img < 0.02) {
     RCLCPP_WARN(this->node->get_logger(), "Image need Jumps: %.6f", img_time_correct);
+    auto unlock_time = std::chrono::steady_clock::now();
+    RCLCPP_INFO(this->node->get_logger(), "[img_cbk] mtx_buffer hold: %.3f ms",
+                ToMilliseconds(unlock_time - lock_acquired));
     mtx_buffer.unlock();
     sig_buffer.notify_all();
     return;
@@ -1044,9 +1305,14 @@ void LIVMapper::img_cbk(const sensor_msgs::msg::Image::ConstSharedPtr& msg_in) {
   // ROS_INFO("Correct Image time: %.6f", img_time_correct);
 
   last_timestamp_img = img_time_correct;
+  RCLCPP_INFO(this->node->get_logger(), "[img_cbk] active, buffers lidar=%zu imu=%zu img=%zu",
+              lid_raw_data_buffer.size(), imu_buffer.size(), img_buffer.size());
   // cv::imshow("img", img);
   // cv::waitKey(1);
   // cout<<"last_timestamp_img:::"<<last_timestamp_img<<endl;
+  auto unlock_time = std::chrono::steady_clock::now();
+  RCLCPP_INFO(this->node->get_logger(), "[img_cbk] mtx_buffer hold: %.3f ms",
+              ToMilliseconds(unlock_time - lock_acquired));
   mtx_buffer.unlock();
   sig_buffer.notify_all();
 }
@@ -1281,6 +1547,17 @@ bool LIVMapper::sync_packages(LidarMeasureGroup& meas) {
   RCLCPP_ERROR(this->node->get_logger(), "out sync");
 }
 
+rclcpp::Time LIVMapper::CurrentBackendStamp() const {
+  double stamp_sec = LidarMeasures.last_lio_update_time;
+  if (stamp_sec <= 0.0) {
+    stamp_sec = last_timestamp_lidar;
+  }
+  if (stamp_sec <= 0.0) {
+    return this->node->get_clock()->now();
+  }
+  return rclcpp::Time(static_cast<int64_t>(stamp_sec * 1e9));
+}
+
 void LIVMapper::publish_img_rgb(const image_transport::Publisher& pubImage, VIOManagerPtr vio_manager) {
   cv::Mat img_rgb = vio_manager->img_cp;
   cv_bridge::CvImage out_msg;
@@ -1293,12 +1570,110 @@ void LIVMapper::publish_img_rgb(const image_transport::Publisher& pubImage, VIOM
 
 void LIVMapper::publish_frame_world(
     const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr& pubLaserCloudFullRes,
-    VIOManagerPtr vio_manager) {
+    const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr& pubLaserCloudIntensity,
+    const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr& pubLaserCloudRGB, VIOManagerPtr vio_manager) {
+  auto publish_frame_begin = std::chrono::steady_clock::now();
   // 检查世界坐标系下等待发布的点云是否为空，若为空则直接返回
   if (pcl_w_wait_pub->empty())
     return;
 
-  // 创建一个新的RGB点云对象，用于存储带有RGB颜色信息的点
+  const auto backend_stamp = CurrentBackendStamp();
+  const double backend_stamp_sec = stamp2Sec(backend_stamp);
+
+  sensor_msgs::msg::PointCloud2 intensity_msg;
+  auto intensity_rosmsg_begin = std::chrono::steady_clock::now();
+  if (pub_voxel_size > 0.0) {
+    PointCloudXYZI filtered_cloud;
+    pcl::VoxelGrid<PointType> vf;
+    vf.setInputCloud(pcl_w_wait_pub);
+    vf.setLeafSize(pub_voxel_size, pub_voxel_size, pub_voxel_size);
+    vf.filter(filtered_cloud);
+    pcl::toROSMsg(filtered_cloud, intensity_msg);
+  } else {
+    pcl::toROSMsg(*pcl_w_wait_pub, intensity_msg);
+  }
+  auto intensity_rosmsg_end = std::chrono::steady_clock::now();
+  intensity_msg.header.stamp = backend_stamp;
+  intensity_msg.header.frame_id = "camera_init";
+  static uint64_t intensity_pub_log_count = 0;
+  static double last_intensity_pub_stamp = -1.0;
+  if ((intensity_pub_log_count++ % 50) == 0) {
+    const double dt = last_intensity_pub_stamp >= 0.0 ? backend_stamp_sec - last_intensity_pub_stamp : 0.0;
+    RCLCPP_INFO(node->get_logger(), "[publish_intensity] stamp=%.6f dt=%.6f points=%zu width=%u is_dense=%d",
+                backend_stamp_sec, dt, pcl_w_wait_pub->points.size(), intensity_msg.width,
+                intensity_msg.is_dense ? 1 : 0);
+  }
+  last_intensity_pub_stamp = backend_stamp_sec;
+  auto intensity_publish_begin = std::chrono::steady_clock::now();
+  pubLaserCloudIntensity->publish(intensity_msg);
+  auto intensity_publish_end = std::chrono::steady_clock::now();
+
+  auto colorize_begin = std::chrono::steady_clock::now();
+  auto colorize_current_frame = [&]() {
+    PointCloudXYZRGB::Ptr rgb_cloud(new PointCloudXYZRGB());
+    if (!img_en || !vio_manager || !vio_manager->new_frame_) {
+      return rgb_cloud;
+    }
+
+    const size_t size = pcl_w_wait_pub->points.size();
+    rgb_cloud->reserve(size);
+    cv::Mat img_rgb = vio_manager->img_rgb;
+
+    for (size_t i = 0; i < size; i++) {
+      PointTypeRGB pointRGB;
+      pointRGB.x = pcl_w_wait_pub->points[i].x;
+      pointRGB.y = pcl_w_wait_pub->points[i].y;
+      pointRGB.z = pcl_w_wait_pub->points[i].z;
+
+      V3D p_w(pointRGB.x, pointRGB.y, pointRGB.z);
+      V3D pf(vio_manager->new_frame_->w2f(p_w));
+      if (pf[2] < 0)
+        continue;
+
+      V2D pc(vio_manager->new_frame_->w2c(p_w));
+      if (!vio_manager->new_frame_->cam_->isInFrame(pc.cast<int>(), 3))
+        continue;
+      if (pf.norm() <= blind_rgb_points)
+        continue;
+
+      V3F pixel = vio_manager->getInterpolatedPixel(img_rgb, pc);
+      pointRGB.r = pixel[2];
+      pointRGB.g = pixel[1];
+      pointRGB.b = pixel[0];
+      rgb_cloud->push_back(pointRGB);
+    }
+
+    return rgb_cloud;
+  };
+
+  PointCloudXYZRGB::Ptr rgb_single_frame = colorize_current_frame();
+  auto colorize_end = std::chrono::steady_clock::now();
+  std::chrono::steady_clock::time_point rgb_rosmsg_begin = colorize_end;
+  std::chrono::steady_clock::time_point rgb_rosmsg_end = colorize_end;
+  std::chrono::steady_clock::time_point rgb_publish_begin = colorize_end;
+  std::chrono::steady_clock::time_point rgb_publish_end = colorize_end;
+  if (!rgb_single_frame->empty()) {
+    sensor_msgs::msg::PointCloud2 rgb_msg;
+    rgb_rosmsg_begin = std::chrono::steady_clock::now();
+    pcl::toROSMsg(*rgb_single_frame, rgb_msg);
+    rgb_rosmsg_end = std::chrono::steady_clock::now();
+    rgb_msg.header.stamp = backend_stamp;
+    rgb_msg.header.frame_id = "camera_init";
+    static uint64_t rgb_pub_log_count = 0;
+    static double last_rgb_pub_stamp = -1.0;
+    if ((rgb_pub_log_count++ % 100) == 0) {
+      const double dt = last_rgb_pub_stamp >= 0.0 ? backend_stamp_sec - last_rgb_pub_stamp : 0.0;
+      RCLCPP_INFO(node->get_logger(), "[publish_rgb] stamp=%.6f dt=%.6f points=%zu width=%u is_dense=%d",
+                  backend_stamp_sec, dt, rgb_single_frame->points.size(), rgb_msg.width, rgb_msg.is_dense ? 1 : 0);
+    }
+    last_rgb_pub_stamp = backend_stamp_sec;
+    rgb_publish_begin = std::chrono::steady_clock::now();
+    pubLaserCloudRGB->publish(rgb_msg);
+    rgb_publish_end = std::chrono::steady_clock::now();
+  }
+
+  // 创建一个新的RGB点云对象，用于存储带有RGB颜色信息的点。
+  // 这一路保持原 /cloud_registered 兼容行为，仍受 pub_scan_num 累积逻辑控制。
   PointCloudXYZRGB::Ptr laserCloudWorldRGB(new PointCloudXYZRGB());
 
   // 检查是否启用了图像处理模式
@@ -1360,15 +1735,6 @@ void LIVMapper::publish_frame_world(
           pointRGB.g = pixel[1];  // 绿通道
           pointRGB.b = pixel[0];  // 蓝通道
 
-          // 注释代码：可选的曝光时间补偿（乘以逆曝光时间）和范围限制（0-255）
-          // pointRGB.r = pixel[2] * inv_expo; pointRGB.g = pixel[1] * inv_expo; pointRGB.b = pixel[0] * inv_expo;
-          // if (pointRGB.r > 255) pointRGB.r = 255;
-          // else if (pointRGB.r < 0) pointRGB.r = 0;
-          // if (pointRGB.g > 255) pointRGB.g = 255;
-          // else if (pointRGB.g < 0) pointRGB.g = 0;
-          // if (pointRGB.b > 255) pointRGB.b = 255;
-          // else if (pointRGB.b < 0) pointRGB.b = 0;
-
           // 检查点距离相机的距离是否超过盲区阈值 (blind_rgb_points)，防止过近点
           if (pf.norm() > blind_rgb_points) {
             laserCloudWorldRGB->push_back(pointRGB);
@@ -1395,15 +1761,19 @@ void LIVMapper::publish_frame_world(
 
   /*** Publish Frame ***/
   sensor_msgs::msg::PointCloud2 laserCloudmsg;
+  auto fullres_rosmsg_begin = std::chrono::steady_clock::now();
   if (img_en) {
     cout << "RGB pointcloud size: " << laserCloudWorldRGB->size() << endl;
     pcl::toROSMsg(*laserCloudWorldRGB, laserCloudmsg);
   } else {
     pcl::toROSMsg(*pcl_w_wait_pub, laserCloudmsg);
   }
-  laserCloudmsg.header.stamp = this->node->get_clock()->now();  //.fromSec(last_timestamp_lidar);
+  auto fullres_rosmsg_end = std::chrono::steady_clock::now();
+  laserCloudmsg.header.stamp = backend_stamp;
   laserCloudmsg.header.frame_id = "camera_init";
+  auto fullres_publish_begin = std::chrono::steady_clock::now();
   pubLaserCloudFullRes->publish(laserCloudmsg);
+  auto fullres_publish_end = std::chrono::steady_clock::now();
 
   /**************** save map ****************/
   /* 1. make sure you have enough memories
@@ -1445,6 +1815,17 @@ void LIVMapper::publish_frame_world(
   if (laserCloudWorldRGB->size() > 0)
     PointCloudXYZI().swap(*pcl_wait_pub);
   PointCloudXYZI().swap(*pcl_w_wait_pub);
+
+  RCLCPP_INFO(
+      node->get_logger(),
+      "[publish_frame_world] intensity_rosmsg: %.3f ms, intensity_publish: %.3f ms, colorize: %.3f ms, rgb_rosmsg: "
+      "%.3f ms, rgb_publish: %.3f ms, fullres_rosmsg: %.3f ms, fullres_publish: %.3f ms, total: %.3f ms",
+      ToMilliseconds(intensity_rosmsg_end - intensity_rosmsg_begin),
+      ToMilliseconds(intensity_publish_end - intensity_publish_begin), ToMilliseconds(colorize_end - colorize_begin),
+      ToMilliseconds(rgb_rosmsg_end - rgb_rosmsg_begin), ToMilliseconds(rgb_publish_end - rgb_publish_begin),
+      ToMilliseconds(fullres_rosmsg_end - fullres_rosmsg_begin),
+      ToMilliseconds(fullres_publish_end - fullres_publish_begin),
+      ToMilliseconds(std::chrono::steady_clock::now() - publish_frame_begin));
 }
 
 void LIVMapper::publish_visual_sub_map(
@@ -1455,7 +1836,7 @@ void LIVMapper::publish_visual_sub_map(
     return;
   PointCloudXYZI::Ptr sub_pcl_visual_map_pub(new PointCloudXYZI());
   *sub_pcl_visual_map_pub = *laserCloudFullRes;
-  if (1) {
+  if (true) {
     sensor_msgs::msg::PointCloud2 laserCloudmsg;
     pcl::toROSMsg(*sub_pcl_visual_map_pub, laserCloudmsg);
     laserCloudmsg.header.stamp = this->node->get_clock()->now();
@@ -1495,7 +1876,8 @@ void LIVMapper::set_posestamp(T& out) {
 void LIVMapper::publish_odometry(const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr& pubOdomAftMapped) {
   odomAftMapped.header.frame_id = "camera_init";
   odomAftMapped.child_frame_id = "aft_mapped";
-  odomAftMapped.header.stamp = this->node->get_clock()->now();  //.ros::Time()fromSec(last_timestamp_lidar);
+  odomAftMapped.header.stamp = CurrentBackendStamp();  //.ros::Time()fromSec(last_timestamp_lidar);
+  const double odom_stamp_sec = stamp2Sec(odomAftMapped.header.stamp);
   set_posestamp(odomAftMapped.pose.pose);
 
   static std::shared_ptr<tf2_ros::TransformBroadcaster> br;
@@ -1510,6 +1892,14 @@ void LIVMapper::publish_odometry(const rclcpp::Publisher<nav_msgs::msg::Odometry
   transform.setRotation(q);
   br->sendTransform(geometry_msgs::msg::TransformStamped(
       createTransformStamped(transform, odomAftMapped.header.stamp, "camera_init", "aft_mapped")));
+  static uint64_t odom_pub_log_count = 0;
+  static double last_odom_pub_stamp = -1.0;
+  if ((odom_pub_log_count++ % 200) == 0) {
+    const double dt = last_odom_pub_stamp >= 0.0 ? odom_stamp_sec - last_odom_pub_stamp : 0.0;
+    RCLCPP_INFO(node->get_logger(), "[publish_odom] stamp=%.6f dt=%.6f pos=(%.3f, %.3f, %.3f)", odom_stamp_sec, dt,
+                _state.pos_end(0), _state.pos_end(1), _state.pos_end(2));
+  }
+  last_odom_pub_stamp = odom_stamp_sec;
   pubOdomAftMapped->publish(odomAftMapped);
 }
 

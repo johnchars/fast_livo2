@@ -15,7 +15,8 @@ which is included as part of this source code package.
 #define RETURN0 0x00
 #define RETURN0AND1 0x10
 
-Preprocess::Preprocess() : feature_enabled(0), lidar_type(AVIA), blind(0.01), point_filter_num(1) {
+Preprocess::Preprocess()
+    : feature_enabled(0), lidar_type(AVIA), blind(0.01), blind_sqr(blind * blind), point_filter_num(1) {
   inf_bound = 10;
   N_SCANS = 6;
   group_size = 8;
@@ -46,6 +47,7 @@ void Preprocess::set(bool feat_en, int lid_type, double bld, int pfilt_num) {
   feature_enabled = feat_en;
   lidar_type = lid_type;
   blind = bld;
+  blind_sqr = blind * blind;
   point_filter_num = pfilt_num;
 }
 
@@ -159,8 +161,8 @@ void Preprocess::avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr
         pl_full[i].y = msg->points[i].y;
         pl_full[i].z = msg->points[i].z;
         pl_full[i].intensity = msg->points[i].reflectivity;
-        pl_full[i].curvature =
-            msg->points[i].offset_time / float(1000000);  // use curvature as time of each laser points
+        // use curvature as time of each laser points
+        pl_full[i].curvature = msg->points[i].offset_time / float(1000000);
         // 注释：以下代码用于补偿时间戳跳变导致的点云畸变问题，若激光雷达数据中不存在时间戳跳变问题，则可以注释掉以下代码
         if (i == 0)
           pl_full[i].curvature = fabs(pl_full[i].curvature) < 1.0 ? pl_full[i].curvature : 0.0;
@@ -168,6 +170,7 @@ void Preprocess::avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr
           // if(fabs(pl_full[i].curvature - pl_full[i - 1].curvature) > 1.0)
           // ROS_ERROR("time jump: %f", fabs(pl_full[i].curvature - pl_full[i -
           // 1].curvature));
+          // 特殊机制如果两点时间差
           pl_full[i].curvature = fabs(pl_full[i].curvature - pl_full[i - 1].curvature) < 1.0 ?
                                      pl_full[i].curvature :
                                      pl_full[i - 1].curvature + 0.004166667f;  // float(100/24000)
@@ -215,7 +218,7 @@ void Preprocess::mid360_handler(const sensor_msgs::msg::PointCloud2::ConstShared
     // "<<pl_orig.points[i].timestamp<<std::endl;
 
     if (i % point_filter_num == 0) {
-      if (added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z > (blind * blind)) {
+      if ((added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z) > blind_sqr) {
         pl_surf.points.push_back(added_pt);
       }
     }
