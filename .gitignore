@@ -2,3 +2,4 @@ build/*
 *.txt
 Log/*
 .clang-format
+CLAUDE.md
