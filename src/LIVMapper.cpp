@@ -455,17 +455,17 @@ void LIVMapper::jpeg_callback(const sensor_msgs::msg::CompressedImage::SharedPtr
   }
   static auto last_jpeg_cbk_time = std::chrono::time_point<std::chrono::steady_clock> {};
   auto jpeg_cbk_now = std::chrono::steady_clock::now();
+  double interval_ms = .0;
+  double decode_ms = .0;
   if (last_jpeg_cbk_time != std::chrono::time_point<std::chrono::steady_clock> {}) {
-    double interval_ms = std::chrono::duration<double, std::milli>(jpeg_cbk_now - last_jpeg_cbk_time).count();
-    RCLCPP_INFO(node->get_logger(), "[jpeg_callback] interval: %.3f ms", interval_ms);
+    interval_ms = std::chrono::duration<double, std::milli>(jpeg_cbk_now - last_jpeg_cbk_time).count();
   }
   last_jpeg_cbk_time = jpeg_cbk_now;
   try {
     // Decode JPEG image
     auto t_decode = std::chrono::steady_clock::now();
     cv::Mat image = cv::imdecode(cv::Mat(msg->data), cv::IMREAD_COLOR);
-    double decode_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_decode).count();
-    RCLCPP_INFO(node->get_logger(), "[jpeg_callback] imdecode: %.3f ms", decode_ms);
+    decode_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_decode).count();
     if (image.empty()) {
       RCLCPP_ERROR(node->get_logger(), "Failed to decode JPEG image");
       return;
@@ -494,6 +494,9 @@ void LIVMapper::jpeg_callback(const sensor_msgs::msg::CompressedImage::SharedPtr
     sig_buffer.notify_all();
   } catch (const std::exception& e) {
     RCLCPP_ERROR(node->get_logger(), "Error decoding JPEG: %s", e.what());
+  }
+  if (interval_ms > 10.0 && decode_ms > 10.0) {
+    RCLCPP_WARN(node->get_logger(), "JPEG callback interval: %.2f ms, decode time: %.2f ms", interval_ms, decode_ms);
   }
 }
 
@@ -572,7 +575,7 @@ void LIVMapper::handleVIO() {
     return;
   }
 
-  std::cout << "[ VIO ] Raw feature num: " << pcl_w_wait_pub->points.size() << std::endl;
+  // std::cout << "[ VIO ] Raw feature num: " << pcl_w_wait_pub->points.size() << std::endl;
 
   if (fabs((LidarMeasures.last_lio_update_time - _first_lidar_time) - plot_time) < (frame_cnt / 2 * 0.1)) {
     vio_manager->plot_flag = true;
@@ -1153,7 +1156,9 @@ void LIVMapper::imu_cbk(const sensor_msgs::msg::Imu::ConstSharedPtr& msg_in) {
   auto now = std::chrono::steady_clock::now();
   if (last_imu_cbk_time != std::chrono::time_point<std::chrono::steady_clock> {}) {
     double interval_ms = std::chrono::duration<double, std::milli>(now - last_imu_cbk_time).count();
-    RCLCPP_INFO(this->node->get_logger(), "[imu_cbk] interval: %.3f ms", interval_ms);
+    if (interval_ms > 10.0) {
+      RCLCPP_INFO(this->node->get_logger(), "[imu_cbk] interval: %.3f ms", interval_ms);
+    }
   }
   last_imu_cbk_time = now;
   double latency = (this->node->now() - msg_in->header.stamp).seconds();
@@ -1204,7 +1209,10 @@ void LIVMapper::imu_cbk(const sensor_msgs::msg::Imu::ConstSharedPtr& msg_in) {
   last_timestamp_imu = timestamp;
 
   imu_buffer.push_back(msg);
-  cout << std::fixed << std::setprecision(9) << "got imu: " << timestamp << ", imu size " << imu_buffer.size() << endl;
+  if (imu_buffer.size() > 200) {
+    cout << std::fixed << std::setprecision(9) << "got imu: " << timestamp << ", imu size " << imu_buffer.size()
+         << endl;
+  }
   double hold_mutex_duration = ToMilliseconds(std::chrono::steady_clock::now() - lock_acquired);
   if (hold_mutex_duration > 2) {
     RCLCPP_INFO(this->node->get_logger(), "[imu_cbk] buffers lidar=%zu imu=%zu img=%zu", lid_raw_data_buffer.size(),

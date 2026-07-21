@@ -10,8 +10,8 @@ This file is subject to the terms and conditions outlined in the 'LICENSE' file,
 which is included as part of this source code package.
 */
 
-#include "voxel_map.h"
 #include <chrono>
+#include "voxel_map.h"
 
 using namespace Eigen;
 
@@ -431,9 +431,11 @@ void VoxelMapManager::StateEstimation(StatesGroup& state_propagat) {
     effct_feat_num_ = ptpl_list_.size();
     auto residual_sum_end = std::chrono::steady_clock::now();
     residual_sum_ms += ToMilliseconds(residual_sum_end - residual_sum_begin);
-    cout << "[ LIO ] Raw feature num: " << feats_undistort_->size() << ", downsampled feature num:" << feats_down_size_
-         << " effective feature num: " << effct_feat_num_ << " average residual: " << total_residual / effct_feat_num_
-         << endl;
+    // cout << "[ LIO ] Raw feature num: " << feats_undistort_->size() << ", downsampled feature num:" <<
+    // feats_down_size_
+    //      << " effective feature num: " << effct_feat_num_ << " average residual: " << total_residual /
+    //      effct_feat_num_
+    //      << endl;
 
     /*** Computation of Measuremnt Jacobian matrix H and measurents covarience
      * ***/
@@ -545,11 +547,13 @@ void VoxelMapManager::StateEstimation(StatesGroup& state_propagat) {
       break;
   }
 
-  RCLCPP_INFO(rclcpp::get_logger("voxel_map"),
-              "[StateEstimation] build_cov: %.3f ms, transform_world: %.3f ms, point_var: %.3f ms, residual_build: %.3f ms, residual_sum: %.3f ms, jacobian: %.3f ms, solve_update: %.3f ms, iterations: %d, total: %.3f ms",
-              ToMilliseconds(build_cov_end - build_cov_begin), transform_world_ms, point_var_ms, residual_build_ms,
-              residual_sum_ms, jacobian_ms, solve_update_ms, iterations_used,
-              ToMilliseconds(std::chrono::steady_clock::now() - estimation_begin));
+  RCLCPP_INFO(
+      rclcpp::get_logger("voxel_map"),
+      "[StateEstimation] build_cov: %.3f ms, transform_world: %.3f ms, point_var: %.3f ms, residual_build: %.3f ms, "
+      "residual_sum: %.3f ms, jacobian: %.3f ms, solve_update: %.3f ms, iterations: %d, total: %.3f ms",
+      ToMilliseconds(build_cov_end - build_cov_begin), transform_world_ms, point_var_ms, residual_build_ms,
+      residual_sum_ms, jacobian_ms, solve_update_ms, iterations_used,
+      ToMilliseconds(std::chrono::steady_clock::now() - estimation_begin));
 
   // double t2 = omp_get_wtime();
   // scan_count++;
