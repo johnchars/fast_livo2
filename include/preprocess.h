@@ -165,6 +165,7 @@ class Preprocess {
 
   double blind, blind_sqr;
   bool feature_enabled, given_offset_time;
+  bool verbose_timing_en = false;  // 是否输出每帧点数统计，由 debug.verbose_timing_en 控制
   std::shared_ptr<rclcpp::Publisher<sensor_msgs::msg::PointCloud2>> pub_full;
   std::shared_ptr<rclcpp::Publisher<sensor_msgs::msg::PointCloud2>> pub_surf;
   std::shared_ptr<rclcpp::Publisher<sensor_msgs::msg::PointCloud2>> pub_corn;

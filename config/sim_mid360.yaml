@@ -25,6 +25,11 @@
             1.0,0.0,0.0] # 相机座标系到雷达座标系的旋转矩阵
       Pcl: [0.0, -0.055, -0.04]
 
+    # TF 坐标系命名，必须显式配置，节点内无默认值
+    frames:
+      world_frame_id: "odom"
+      body_frame_id: "base_link"
+
     camera: # 合并到一个配置文件中
       model: Pinhole
       width: 1920

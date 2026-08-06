@@ -85,6 +85,12 @@ class LIVMapper {
   V3D extT;
   M3D extR;
 
+  // TF 坐标系命名（REP-105），全部由 frames.* 参数注入，代码里不写死具体名字。
+  // world_frame_id: 重力对齐后的里程计原点，点云与轨迹的 header.frame_id。
+  // body_frame_id : 位姿的 child frame，内容就是滤波器状态里的 IMU 位姿。
+  string world_frame_id;
+  string body_frame_id;
+
   int feats_down_size = 0, max_iterations = 0;
 
   double res_mean_last = 0.05;
@@ -102,6 +108,18 @@ class LIVMapper {
        ros_driver_fix_en = false;
   int pcd_save_interval = -1, pcd_index = 0;
   int pub_scan_num = 1;
+
+  // 轨迹（/path）发布配置：path.poses 会随运行时间无限增长，
+  // 每帧全量序列化的开销与已运行时长成正比，因此需要限长 + 限频。
+  bool pub_path_en = true;    // 是否发布 /path
+  int path_max_size = 2000;   // path 中保留的最大位姿数，<=0 表示不限制
+  int path_pub_interval = 1;  // 每隔多少帧发布一次 /path，<=1 表示每帧都发
+  int path_pub_count = 0;     // /path 发布计数器
+
+  // 调试配置
+  bool pub_tf_en = true;             // 是否广播 world_frame_id -> body_frame_id 的 TF（IMU 位姿）
+  bool verbose_timing_en = false;    // 是否输出每帧的耗时统计日志（高频，仅调试用）
+  bool dump_state_log_en = false;    // 是否逐帧写 mat_pre.txt / mat_out.txt 状态日志（每帧刷盘）
 
   StatesGroup imu_propagate, latest_ekf_state;
 
@@ -195,6 +213,9 @@ class LIVMapper {
   // rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudDynDbg;
   image_transport::Publisher pubImage;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr mavros_pose_publisher;
+  // TF 广播器只在初始化时构造一次，切勿在每帧回调中重建：
+  // TransformBroadcaster 的构造会新建一个 /tf publisher，反复创建销毁会触发 DDS discovery。
+  std::shared_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster;
   rclcpp::TimerBase::SharedPtr imu_prop_timer;
   rclcpp::Node::SharedPtr node;
 

@@ -17,6 +17,11 @@
             0.999676, -0.0218025, 0.0131676]
       Pcl: [0.122993,  0.0398643, -0.0577101]
 
+    # TF 坐标系命名，必须显式配置，节点内无默认值
+    frames:
+      world_frame_id: "odom"
+      body_frame_id: "base_link"
+
     time_offset:
       lidar_time_offset: -0.1
       imu_time_offset: 0.0

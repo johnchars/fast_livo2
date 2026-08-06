@@ -52,6 +52,8 @@ typedef struct VoxelMapConfig {
   double sliding_thresh;
   bool map_sliding_en;
   int half_map_size;
+
+  bool verbose_timing_en_ = false;  // 是否输出每帧耗时统计日志，由 debug.verbose_timing_en 控制
 } VoxelMapConfig;
 
 typedef struct PointToPlane {
@@ -195,6 +197,8 @@ class VoxelMapManager {
 
   M3D extR_;
   V3D extT_;
+  // 平面 Marker 所在的坐标系，由 LIVMapper 从 frames.world_frame_id 注入，此处不设默认名
+  std::string world_frame_id_;
   float build_residual_time, ekf_time;
   float ave_build_residual_time = 0.0;
   float ave_ekf_time = 0.0;

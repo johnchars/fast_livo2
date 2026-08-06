@@ -22,7 +22,12 @@
       #         0.9999620, -0.0020509, -0.0084708]
       # Pcl: [-0.0025563, 0.0567484, -0.0512149]
 
-    time_offset: 
+    # TF 坐标系命名，必须显式配置，节点内无默认值
+    frames:
+      world_frame_id: "odom"
+      body_frame_id: "base_link"
+
+    time_offset:
       imu_time_offset: 0.0
       img_time_offset: -0.1
       exposure_time_init: 0.0

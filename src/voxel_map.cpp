@@ -63,10 +63,11 @@ void loadVoxelConfig(rclcpp::Node::SharedPtr& node, VoxelMapConfig& voxel_config
   // Declaration of parameter of type std::vector<int> won't build, https://github.com/ros2/rclcpp/issues/1585
   try_declare.template operator()<vector<int64_t>>("lio.layer_init_num", std::vector<int64_t> {5, 5, 5, 5, 5});
   try_declare.template operator()<int>("lio.max_points_num", 50);
-  try_declare.template operator()<int>("lio.min_iterations", 5);
+  try_declare.template operator()<int>("lio.max_iterations", 5);
   try_declare.template operator()<bool>("local_map.map_sliding_en", false);
   try_declare.template operator()<int>("local_map.half_map_size", 100);
   try_declare.template operator()<double>("local_map.sliding_thresh", 8.0);
+  try_declare.template operator()<bool>("debug.verbose_timing_en", false);
 
   // get parameter
   node->get_parameter("publish.pub_plane_en", voxel_config.is_pub_plane_map_);
@@ -78,10 +79,13 @@ void loadVoxelConfig(rclcpp::Node::SharedPtr& node, VoxelMapConfig& voxel_config
   node->get_parameter("lio.dept_err", voxel_config.dept_err_);
   node->get_parameter("lio.layer_init_num", voxel_config.layer_init_num_);
   node->get_parameter("lio.max_points_num", voxel_config.max_points_num_);
-  node->get_parameter("lio.min_iterations", voxel_config.max_iterations_);
+  // 注意：此处原为 "lio.min_iterations"，与各 config 中实际写的 "lio.max_iterations" 不匹配，
+  // 导致配置永远不生效、始终使用默认值。已按配置文件的键名修正。
+  node->get_parameter("lio.max_iterations", voxel_config.max_iterations_);
   node->get_parameter("local_map.map_sliding_en", voxel_config.map_sliding_en);
   node->get_parameter("local_map.half_map_size", voxel_config.half_map_size);
   node->get_parameter("local_map.sliding_thresh", voxel_config.sliding_thresh);
+  node->get_parameter("debug.verbose_timing_en", voxel_config.verbose_timing_en_);
 }
 
 void VoxelOctoTree::init_plane(const std::vector<pointWithVar>& points, VoxelPlane* plane) {
@@ -547,13 +551,15 @@ void VoxelMapManager::StateEstimation(StatesGroup& state_propagat) {
       break;
   }
 
-  RCLCPP_INFO(
-      rclcpp::get_logger("voxel_map"),
-      "[StateEstimation] build_cov: %.3f ms, transform_world: %.3f ms, point_var: %.3f ms, residual_build: %.3f ms, "
-      "residual_sum: %.3f ms, jacobian: %.3f ms, solve_update: %.3f ms, iterations: %d, total: %.3f ms",
-      ToMilliseconds(build_cov_end - build_cov_begin), transform_world_ms, point_var_ms, residual_build_ms,
-      residual_sum_ms, jacobian_ms, solve_update_ms, iterations_used,
-      ToMilliseconds(std::chrono::steady_clock::now() - estimation_begin));
+  if (config_setting_.verbose_timing_en_) {
+    RCLCPP_INFO(
+        rclcpp::get_logger("voxel_map"),
+        "[StateEstimation] build_cov: %.3f ms, transform_world: %.3f ms, point_var: %.3f ms, residual_build: %.3f ms, "
+        "residual_sum: %.3f ms, jacobian: %.3f ms, solve_update: %.3f ms, iterations: %d, total: %.3f ms",
+        ToMilliseconds(build_cov_end - build_cov_begin), transform_world_ms, point_var_ms, residual_build_ms,
+        residual_sum_ms, jacobian_ms, solve_update_ms, iterations_used,
+        ToMilliseconds(std::chrono::steady_clock::now() - estimation_begin));
+  }
 
   // double t2 = omp_get_wtime();
   // scan_count++;
@@ -907,7 +913,7 @@ void VoxelMapManager::GetUpdatePlane(const VoxelOctoTree* current_octo, const in
 void VoxelMapManager::pubSinglePlane(visualization_msgs::msg::MarkerArray& plane_pub, const std::string plane_ns,
                                      const VoxelPlane& single_plane, const float alpha, const Eigen::Vector3d rgb) {
   visualization_msgs::msg::Marker plane;
-  plane.header.frame_id = "camera_init";
+  plane.header.frame_id = world_frame_id_;
   plane.header.stamp = rclcpp::Time();
   plane.ns = plane_ns;
   plane.id = single_plane.id_;
@@ -985,8 +991,10 @@ void VoxelMapManager::mapJet(double v, double vmin, double vmax, uint8_t& r, uin
 
 void VoxelMapManager::mapSliding() {
   if ((position_last_ - last_slide_position).norm() < config_setting_.sliding_thresh) {
-    std::cout << RED << "[DEBUG]: Last sliding length " << (position_last_ - last_slide_position).norm() << RESET
-              << "\n";
+    if (config_setting_.verbose_timing_en_) {
+      std::cout << RED << "[DEBUG]: Last sliding length " << (position_last_ - last_slide_position).norm() << RESET
+                << "\n";
+    }
     return;
   }
 

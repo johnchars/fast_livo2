@@ -4,7 +4,7 @@
       model: Pinhole
       width: 1920
       height: 1080
-      scale: 0.5
+      scale: 0.25
       fx: 1365.233276
       fy: 1363.310669
       cx: 968.55767822
