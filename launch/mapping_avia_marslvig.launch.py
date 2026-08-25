@@ -59,7 +59,7 @@ def generate_launch_description():
             package='demo_nodes_cpp',
             executable='parameter_blackboard',
             name='parameter_blackboard',
-            # namespace='laserMapping',
+            # namespace='fast_livo2',
             parameters=[
                 camera_params_file,
             ],
@@ -88,7 +88,7 @@ def generate_launch_description():
         Node(
             package="fast_livo",
             executable="fastlivo_mapping",
-            name="laserMapping",
+            name="fast_livo2",
             parameters=[
                 avia_params_file,
             ],

@@ -16,7 +16,7 @@ def generate_launch_description():
     rviz_config_file = os.path.join(get_package_share_directory("fast_livo"), "rviz_cfg", "fast_livo2.rviz")
 
     #Load parameters
-    avia_config_cmd = os.path.join(config_file_dir, "mid360.yaml")
+    avia_config_cmd = os.path.join(config_file_dir, "mid360_with_cam.yaml")
     camera_config_cmd = os.path.join(config_file_dir, "d435i.yaml")
 
     # Param use_rviz
@@ -91,7 +91,7 @@ def generate_launch_description():
         Node(
             package="fast_livo",
             executable="fastlivo_mapping",
-            name="laserMapping",
+            name="fast_livo2",
             parameters=[
                 avia_params_file,
                 camera_params_file,

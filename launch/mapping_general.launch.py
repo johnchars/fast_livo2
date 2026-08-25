@@ -48,7 +48,7 @@ def generate_launch_description():
         Node(
             package="fast_livo",
             executable="fastlivo_mapping",
-            name="laserMapping",
+            name="fast_livo2",
             parameters=[
                 params_file,
                 cam_params_file,

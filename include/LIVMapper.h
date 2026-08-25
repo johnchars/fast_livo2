@@ -14,11 +14,15 @@ which is included as part of this source code package.
 #define LIV_MAPPER_H
 
 #include <cv_bridge/cv_bridge.h>
+#include <tf2/LinearMath/Transform.h>
+#include <tf2_ros/buffer.h>
 #include <tf2_ros/transform_broadcaster.h>
+#include <tf2_ros/transform_listener.h>
 #include <vikit/camera_loader.h>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <image_transport/image_transport.hpp>
 #include <nav_msgs/msg/path.hpp>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #include "IMU_Processing.h"
 #include "preprocess.h"
 #include "vio.h"
@@ -65,6 +69,9 @@ class LIVMapper {
   void publish_mavros(const rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr& mavros_pose_publisher);
   void publish_path(const rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr& pubPath);
   rclcpp::Time CurrentBackendStamp() const;
+  bool computePublishedTransform(const tf2::Transform& world_to_body, const rclcpp::Time& stamp,
+                                 tf2::Transform& world_to_publish);
+  const std::string& publishedChildFrame() const;
   void readParameters(rclcpp::Node::SharedPtr& node);
   void logLoadedParameters() const;
   template <typename T>
@@ -86,10 +93,13 @@ class LIVMapper {
   M3D extR;
 
   // TF 坐标系命名（REP-105），全部由 frames.* 参数注入，代码里不写死具体名字。
-  // world_frame_id: 重力对齐后的里程计原点，点云与轨迹的 header.frame_id。
-  // body_frame_id : 位姿的 child frame，内容就是滤波器状态里的 IMU 位姿。
+  // world_frame_id  : 重力对齐后的里程计原点，点云与轨迹的 header.frame_id。
+  // body_frame_id   : 滤波器状态实际对应的机体 frame。
+  // publish_frame_id: 可选输出 child frame。非空时查询 publish_frame_id -> body_frame_id，
+  //                   将滤波器的 world -> body 换算为 world -> publish 后发布。
   string world_frame_id;
   string body_frame_id;
+  string publish_frame_id;
 
   int feats_down_size = 0, max_iterations = 0;
 
@@ -117,7 +127,7 @@ class LIVMapper {
   int path_pub_count = 0;     // /path 发布计数器
 
   // 调试配置
-  bool pub_tf_en = true;             // 是否广播 world_frame_id -> body_frame_id 的 TF（IMU 位姿）
+  bool pub_tf_en = true;             // 是否广播 world_frame_id -> publishedChildFrame() 的 TF
   bool verbose_timing_en = false;    // 是否输出每帧的耗时统计日志（高频，仅调试用）
   bool dump_state_log_en = false;    // 是否逐帧写 mat_pre.txt / mat_out.txt 状态日志（每帧刷盘）
 
@@ -216,6 +226,8 @@ class LIVMapper {
   // TF 广播器只在初始化时构造一次，切勿在每帧回调中重建：
   // TransformBroadcaster 的构造会新建一个 /tf publisher，反复创建销毁会触发 DDS discovery。
   std::shared_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster;
+  std::shared_ptr<tf2_ros::Buffer> tf_buffer;
+  std::shared_ptr<tf2_ros::TransformListener> tf_listener;
   rclcpp::TimerBase::SharedPtr imu_prop_timer;
   rclcpp::Node::SharedPtr node;
 

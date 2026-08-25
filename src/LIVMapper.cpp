@@ -144,6 +144,7 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr& node) {
   // 这样坐标系命名只有配置文件一个来源，代码里不残留任何硬编码 frame 名。
   try_declare.template operator()<std::string>("frames.world_frame_id", "");
   try_declare.template operator()<std::string>("frames.body_frame_id", "");
+  try_declare.template operator()<std::string>("frames.publish_frame_id", "");
   try_declare.template operator()<double>("debug.plot_time", -10);
   try_declare.template operator()<int>("debug.frame_cnt", 6);
   try_declare.template operator()<bool>("debug.pub_tf_en", true);
@@ -217,6 +218,7 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr& node) {
   this->node->get_parameter("extrin_calib.Rcl", cameraextrinR);
   this->node->get_parameter("frames.world_frame_id", world_frame_id);
   this->node->get_parameter("frames.body_frame_id", body_frame_id);
+  this->node->get_parameter("frames.publish_frame_id", publish_frame_id);
   // 坐标系名必须由配置提供。缺失时直接抛出，而不是回落到某个内置名字，
   // 否则 TF 树会静默挂到一个谁都不知道的 frame 上。
   if (world_frame_id.empty() || body_frame_id.empty()) {
@@ -227,6 +229,10 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr& node) {
   if (world_frame_id == body_frame_id) {
     throw std::runtime_error("frames.world_frame_id and frames.body_frame_id must differ; both are '" +
                              world_frame_id + "'");
+  }
+  if (publish_frame_id == world_frame_id) {
+    throw std::runtime_error("frames.publish_frame_id must differ from frames.world_frame_id; both are '"
+                             + world_frame_id + "'");
   }
   this->node->get_parameter("debug.plot_time", plot_time);
   this->node->get_parameter("debug.frame_cnt", frame_cnt);
@@ -323,6 +329,8 @@ void LIVMapper::logLoadedParameters() const {
   RCLCPP_INFO(logger, "  [frames]");
   RCLCPP_INFO(logger, "    frames.world_frame_id: %s", world_frame_id.c_str());
   RCLCPP_INFO(logger, "    frames.body_frame_id: %s", body_frame_id.c_str());
+  RCLCPP_INFO(logger, "    frames.publish_frame_id: %s",
+              publish_frame_id.empty() ? "<disabled>" : publish_frame_id.c_str());
 
   RCLCPP_INFO(logger, "  [debug]");
   RCLCPP_INFO(logger, "    debug.plot_time: %.12g", plot_time);
@@ -495,6 +503,10 @@ void LIVMapper::initializeSubscribersAndPublishers(rclcpp::Node::SharedPtr& node
   // pubLaserCloudDynRmed = this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/dyn_obj_removed", 100);
   // pubLaserCloudDynDbg = this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/dyn_obj_dbg_hist", 100);
   mavros_pose_publisher = this->node->create_publisher<geometry_msgs::msg::PoseStamped>("/mavros/vision_pose/pose", 10);
+  if (!publish_frame_id.empty() && publish_frame_id != body_frame_id) {
+    tf_buffer = std::make_shared<tf2_ros::Buffer>(this->node->get_clock());
+    tf_listener = std::make_shared<tf2_ros::TransformListener>(*tf_buffer, this->node, true);
+  }
   if (pub_tf_en) {
     tf_broadcaster = std::make_shared<tf2_ros::TransformBroadcaster>(this->node);
   }
@@ -1027,20 +1039,29 @@ void LIVMapper::imu_prop_callback() {
     posi = imu_propagate.pos_end;
     vel_i = imu_propagate.vel_end;
     q = Eigen::Quaterniond(imu_propagate.rot_end);
-    imu_prop_odom.header.frame_id = world_frame_id;
-    imu_prop_odom.child_frame_id = body_frame_id;
-    imu_prop_odom.header.stamp = newest_imu.header.stamp;
-    imu_prop_odom.pose.pose.position.x = posi.x();
-    imu_prop_odom.pose.pose.position.y = posi.y();
-    imu_prop_odom.pose.pose.position.z = posi.z();
-    imu_prop_odom.pose.pose.orientation.w = q.w();
-    imu_prop_odom.pose.pose.orientation.x = q.x();
-    imu_prop_odom.pose.pose.orientation.y = q.y();
-    imu_prop_odom.pose.pose.orientation.z = q.z();
-    imu_prop_odom.twist.twist.linear.x = vel_i.x();
-    imu_prop_odom.twist.twist.linear.y = vel_i.y();
-    imu_prop_odom.twist.twist.linear.z = vel_i.z();
-    pubImuPropOdom->publish(imu_prop_odom);
+    tf2::Transform world_to_body;
+    world_to_body.setOrigin(tf2::Vector3(posi.x(), posi.y(), posi.z()));
+    world_to_body.setRotation(tf2::Quaternion(q.x(), q.y(), q.z(), q.w()));
+
+    tf2::Transform world_to_publish;
+    const rclcpp::Time stamp(newest_imu.header.stamp);
+    if (computePublishedTransform(world_to_body, stamp, world_to_publish)) {
+      imu_prop_odom.header.frame_id = world_frame_id;
+      imu_prop_odom.child_frame_id = publishedChildFrame();
+      imu_prop_odom.header.stamp = newest_imu.header.stamp;
+      imu_prop_odom.pose.pose.position.x = world_to_publish.getOrigin().x();
+      imu_prop_odom.pose.pose.position.y = world_to_publish.getOrigin().y();
+      imu_prop_odom.pose.pose.position.z = world_to_publish.getOrigin().z();
+      imu_prop_odom.pose.pose.orientation = tf2::toMsg(world_to_publish.getRotation());
+      if (publish_frame_id.empty() || publish_frame_id == body_frame_id) {
+        imu_prop_odom.twist.twist.linear.x = vel_i.x();
+        imu_prop_odom.twist.twist.linear.y = vel_i.y();
+        imu_prop_odom.twist.twist.linear.z = vel_i.z();
+      } else {
+        imu_prop_odom.twist = geometry_msgs::msg::TwistWithCovariance();
+      }
+      pubImuPropOdom->publish(imu_prop_odom);
+    }
   }
   mtx_buffer_imu_prop.unlock();
 }
@@ -1639,6 +1660,39 @@ rclcpp::Time LIVMapper::CurrentBackendStamp() const {
   return rclcpp::Time(static_cast<int64_t>(stamp_sec * 1e9));
 }
 
+const std::string& LIVMapper::publishedChildFrame() const {
+  return publish_frame_id.empty() ? body_frame_id : publish_frame_id;
+}
+
+bool LIVMapper::computePublishedTransform(const tf2::Transform& world_to_body, const rclcpp::Time& stamp,
+                                          tf2::Transform& world_to_publish) {
+  if (publish_frame_id.empty() || publish_frame_id == body_frame_id) {
+    world_to_publish = world_to_body;
+    return true;
+  }
+
+  if (!tf_buffer) {
+    RCLCPP_ERROR_THROTTLE(node->get_logger(), *node->get_clock(), 5000,
+                          "frames.publish_frame_id is set, but the TF buffer is unavailable");
+    return false;
+  }
+
+  try {
+    const auto publish_to_body_msg =
+        tf_buffer->lookupTransform(publish_frame_id, body_frame_id, stamp, rclcpp::Duration::from_seconds(0.02));
+    tf2::Transform publish_to_body;
+    tf2::fromMsg(publish_to_body_msg.transform, publish_to_body);
+    world_to_publish = world_to_body * publish_to_body.inverse();
+    return true;
+  } catch (const tf2::TransformException& exception) {
+    RCLCPP_WARN_THROTTLE(node->get_logger(), *node->get_clock(), 5000,
+                         "Cannot compute %s -> %s at %.6f because %s -> %s is unavailable: %s", world_frame_id.c_str(),
+                         publish_frame_id.c_str(), stamp.seconds(), publish_frame_id.c_str(), body_frame_id.c_str(),
+                         exception.what());
+    return false;
+  }
+}
+
 void LIVMapper::publish_img_rgb(const image_transport::Publisher& pubImage, VIOManagerPtr vio_manager) {
   cv::Mat img_rgb = vio_manager->img_cp;
   cv_bridge::CvImage out_msg;
@@ -1955,14 +2009,30 @@ void LIVMapper::set_posestamp(T& out) {
 }
 
 void LIVMapper::publish_odometry(const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr& pubOdomAftMapped) {
+  const rclcpp::Time stamp = CurrentBackendStamp();
+  tf2::Transform world_to_body;
+  tf2::Quaternion body_rotation(geoQuat.x, geoQuat.y, geoQuat.z, geoQuat.w);
+  body_rotation.normalize();
+  world_to_body.setOrigin(tf2::Vector3(_state.pos_end(0), _state.pos_end(1), _state.pos_end(2)));
+  world_to_body.setRotation(body_rotation);
+
+  tf2::Transform world_to_publish;
+  if (!computePublishedTransform(world_to_body, stamp, world_to_publish)) {
+    return;
+  }
+
   odomAftMapped.header.frame_id = world_frame_id;
-  odomAftMapped.child_frame_id = body_frame_id;
-  odomAftMapped.header.stamp = CurrentBackendStamp();  //.ros::Time()fromSec(last_timestamp_lidar);
+  odomAftMapped.child_frame_id = publishedChildFrame();
+  odomAftMapped.header.stamp = stamp;
   const double odom_stamp_sec = stamp2Sec(odomAftMapped.header.stamp);
-  set_posestamp(odomAftMapped.pose.pose);
+  odomAftMapped.pose.pose.position.x = world_to_publish.getOrigin().x();
+  odomAftMapped.pose.pose.position.y = world_to_publish.getOrigin().y();
+  odomAftMapped.pose.pose.position.z = world_to_publish.getOrigin().z();
+  odomAftMapped.pose.pose.orientation = tf2::toMsg(world_to_publish.getRotation());
 
   // StatesGroup covariance order is [rotation(0:2), position(3:5), ...], while
-  // nav_msgs/Odometry uses [position, rotation]. Preserve cross-covariances.
+  // nav_msgs/Odometry uses [position, rotation]. Preserve cross-covariances. When publish_frame_id is enabled,
+  // this remains the LIO-state covariance approximation because a TF lookup does not carry wheel-odometry covariance.
   for (size_t row = 0; row < 6; ++row) {
     const size_t state_row = row < 3 ? row + 3 : row - 3;
     for (size_t col = 0; col < 6; ++col) {
@@ -1974,22 +2044,15 @@ void LIVMapper::publish_odometry(const rclcpp::Publisher<nav_msgs::msg::Odometry
   // TF 广播由 debug.pub_tf_en 控制。tf_broadcaster 在初始化时构造一次，
   // 不能每帧 make_shared：那等于每帧新建并销毁一个 /tf publisher，代价约 1 ms 且会扰动 DDS discovery。
   if (pub_tf_en && tf_broadcaster) {
-    tf2::Transform transform;
-    tf2::Quaternion q;
-    transform.setOrigin(tf2::Vector3(_state.pos_end(0), _state.pos_end(1), _state.pos_end(2)));
-    q.setW(geoQuat.w);
-    q.setX(geoQuat.x);
-    q.setY(geoQuat.y);
-    q.setZ(geoQuat.z);
-    transform.setRotation(q);
     tf_broadcaster->sendTransform(geometry_msgs::msg::TransformStamped(
-        createTransformStamped(transform, odomAftMapped.header.stamp, world_frame_id, body_frame_id)));
+        createTransformStamped(world_to_publish, odomAftMapped.header.stamp, world_frame_id, publishedChildFrame())));
   }
   static uint64_t odom_pub_log_count = 0;  static double last_odom_pub_stamp = -1.0;
   if ((odom_pub_log_count++ % 200) == 0) {
     const double dt = last_odom_pub_stamp >= 0.0 ? odom_stamp_sec - last_odom_pub_stamp : 0.0;
-    LIV_TIMING_LOG(node->get_logger(), "[publish_odom] stamp=%.6f dt=%.6f pos=(%.3f, %.3f, %.3f)", odom_stamp_sec, dt,
-                _state.pos_end(0), _state.pos_end(1), _state.pos_end(2));
+    LIV_TIMING_LOG(node->get_logger(), "[publish_odom] stamp=%.6f dt=%.6f frame=%s pos=(%.3f, %.3f, %.3f)",
+                   odom_stamp_sec, dt, publishedChildFrame().c_str(), world_to_publish.getOrigin().x(),
+                   world_to_publish.getOrigin().y(), world_to_publish.getOrigin().z());
   }
   last_odom_pub_stamp = odom_stamp_sec;
   pubOdomAftMapped->publish(odomAftMapped);

@@ -9,7 +9,7 @@
 │                      fastlivo_mapping (单节点)                   │
 │  src/main.cpp:3                                                 │
 │   ├─ rclcpp::init                                               │
-│   ├─ LIVMapper(node, "laserMapping", options)                   │
+│   ├─ LIVMapper(node, "fast_livo2", options)                     │
 │   ├─ initializeSubscribersAndPublishers(...)                    │
 │   └─ run(node)  ── 自旋 + 主循环                                  │
 └─────────────────────────────────────────────────────────────────┘
@@ -60,7 +60,7 @@ options.allow_undeclared_parameters(true);
 options.automatically_declare_parameters_from_overrides(true);
 rclcpp::Node::SharedPtr nh;
 image_transport::ImageTransport it_(nh);
-LIVMapper mapper(nh, "laserMapping", options);
+LIVMapper mapper(nh, "fast_livo2", options);
 mapper.initializeSubscribersAndPublishers(nh, it_);
 mapper.run(nh);
 ```

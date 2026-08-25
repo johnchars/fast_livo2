@@ -992,7 +992,7 @@ void VoxelMapManager::mapJet(double v, double vmin, double vmax, uint8_t& r, uin
 void VoxelMapManager::mapSliding() {
   if ((position_last_ - last_slide_position).norm() < config_setting_.sliding_thresh) {
     if (config_setting_.verbose_timing_en_) {
-      std::cout << RED << "[DEBUG]: Last sliding length " << (position_last_ - last_slide_position).norm() << RESET
+      std::cout << GREEN << "[DEBUG]: Last sliding length " << (position_last_ - last_slide_position).norm() << RESET
                 << "\n";
     }
     return;

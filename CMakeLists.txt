@@ -89,6 +89,7 @@ find_package(visualization_msgs REQUIRED)
 find_package(pcl_ros REQUIRED)
 find_package(pcl_conversions REQUIRED)
 find_package(tf2_ros REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
 find_package(livox_ros_driver2 REQUIRED)
 find_package(vikit_common REQUIRED)
 find_package(vikit_ros REQUIRED)
@@ -125,6 +126,7 @@ set(dependencies
   pcl_ros
   pcl_conversions
   tf2_ros
+  tf2_geometry_msgs
   livox_ros_driver2
 )
 
@@ -151,8 +153,8 @@ ament_target_dependencies(laser_mapping ${dependencies})
 
 # linking libraries or executables to public dependencies
 target_link_libraries(laser_mapping 
-    ${CMAKE_SOURCE_DIR}/../../install/vikit_common/lib/libvikit_common.so 
-    ${CMAKE_SOURCE_DIR}/../../install/vikit_ros/lib/libvikit_ros.so
+    vikit_common::vikit_common
+    vikit_ros::vikit_ros
     ${COMMON_DEPENDENCIES}
 )
 target_link_libraries(vio ${COMMON_DEPENDENCIES})
@@ -206,6 +208,7 @@ ament_export_dependencies(
   pcl_ros
   pcl_conversions
   tf2_ros
+  tf2_geometry_msgs
   livox_ros_driver2
   Eigen3
   PCL

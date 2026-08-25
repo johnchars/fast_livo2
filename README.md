@@ -174,6 +174,28 @@ ros2 launch fast_livo mapping_aviz_metacamedu.launch.py use_rviz:=True use_sim_t
 ros2 bag play -p $BAG_PATH  # Use space bar to play/pause (self-collected MID360-Fisheye dataset)
 ```
 
+### Optional wheel-odometry TF output
+
+The `frames.publish_frame_id` parameter controls whether FAST-LIVO2 publishes its body pose directly or converts it
+to a parent frame supplied by another odometry source:
+
+```yaml
+frames:
+  world_frame_id: "lio"
+  body_frame_id: "base_link"
+  publish_frame_id: "odom"
+```
+
+With an external `odom -> base_link` TF, FAST-LIVO2 computes and publishes
+`T_lio_odom = T_lio_base_link * inverse(T_odom_base_link)`. Both `/aft_mapped_to_init` and the optional TF broadcast
+then represent `lio -> odom`. Set `publish_frame_id: ""` when no external wheel odometry is available; the output
+falls back to `world_frame_id -> body_frame_id`.
+
+When `publish_frame_id` is enabled, consumers that require the original body pose must resolve the complete
+`world_frame_id -> publish_frame_id -> body_frame_id` TF chain instead of treating `/aft_mapped_to_init` as a body
+pose directly. The transformed odometry covariance remains the FAST-LIVO2 state covariance approximation because
+TF does not include the wheel-odometry covariance.
+
 ## 5. License
 
 The source code of this package is released under the [**GPLv2**](http://www.gnu.org/licenses/) license. For commercial use, please contact me at <zhengcr@connect.hku.hk> and Prof. Fu Zhang at <fuzhang@hku.hk> to discuss an alternative license.

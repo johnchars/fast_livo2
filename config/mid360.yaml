@@ -5,7 +5,7 @@
       img_topic: "/camera/camera/color/image_raw/compressed" # 图像话题名
       lid_topic: "/livox/lidar" # 雷达点云话题名
       imu_topic: "/livox/imu" # IMU 话题名
-      img_en: 1 # 是否启用 VIO（视觉）分支，0 关闭 / 1 开启，关闭后退化为纯 LIO
+      img_en: 0 # 是否启用 VIO（视觉）分支，0 关闭 / 1 开启，关闭后退化为纯 LIO
       lidar_en: 1 # 是否启用 LiDAR 分支
       imu_en: 1 # 是否启用 IMU 分支
       ros_driver_bug_fix: false # Livox ROS 驱动时间戳 bug 的补偿开关，正常驱动保持 false
@@ -29,10 +29,11 @@
             0.914309, -0.309407, -0.261354]
       Pcl: [0.030504,  1.372550,  0.409528] # 雷达坐标系到相机坐标系的平移向量，单位 m
 
-    # TF 坐标系命名。节点内不含任何默认值，这两项必须显式配置，否则启动即报错。
+    # TF/里程计输出坐标系。
     frames:
-      world_frame_id: "odom" # 里程计原点（首帧重力对齐位置），点云/轨迹的 header.frame_id
-      body_frame_id: "base_link" # 位姿的 child frame，内容是 IMU 在 odom 下的位姿
+      world_frame_id: "lio" # FAST-LIVO2 局部世界系（首帧重力对齐位置），点云/轨迹的 header.frame_id
+      body_frame_id: "base_link" # 滤波器状态对应的机体 frame，FAST-LIVO2 内部计算 lio -> base_link
+      publish_frame_id: "odom" # 有轮速且外部发布 odom -> base_link 时，换算并发布 lio -> odom；无轮速时设为 ""，直接发布 lio -> base_link
 
     time_offset:
       imu_time_offset: 0.002 # IMU 相对雷达的时间偏移补偿，单位 s
@@ -97,7 +98,7 @@
       path_pub_interval: 10 # 每隔多少帧发布一次 /path，10 Hz 雷达下取 5 即约 2 Hz
 
     debug:
-      pub_tf_en: true # 是否广播 odom -> base_link 的 TF，不需要 TF 树时关闭可省约 1 ms/帧
+      pub_tf_en: true # 是否广播 world_frame_id -> publish_frame_id；publish_frame_id 为空时广播 world_frame_id -> body_frame_id
       verbose_timing_en: true # 是否输出每帧各阶段耗时日志，仅在排查性能问题时打开
       dump_state_log_en: false # 是否逐帧写 Log/mat_pre.txt、mat_out.txt 状态日志，每帧强制刷盘，慢速存储上代价明显
 
