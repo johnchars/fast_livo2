@@ -34,8 +34,13 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm|aarch64|ARM|AARCH64)")
   add_definitions(-DARM_ARCH)
 else()
   # x86-64 (Intel/AMD) optimizations
-  set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3 -march=native -mtune=native -funroll-loops") #-flto
-  message(STATUS "Using general x86 optimizations: -O3 -march=native -mtune=native -funroll-loops") 
+  # System PCL and vikit use the baseline x86 Eigen ABI (16-byte alignment).
+  # -march=native enables AVX and changes Eigen's allocator to 32/64-byte
+  # alignment. Freeing a cloud allocated inside system PCL then reads a malloc
+  # chunk header as an aligned-allocation pointer and crashes. Tune scheduling
+  # for this CPU without changing the instruction set or allocator ABI.
+  set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3 -mtune=native -funroll-loops")
+  message(STATUS "Using ABI-compatible x86 optimizations: -O3 -mtune=native -funroll-loops")
   add_definitions(-DX86_ARCH)
 endif()
 
@@ -81,11 +86,15 @@ endif()
 # Find ament and required dependencies
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(rcl REQUIRED)
+find_package(rcl_yaml_param_parser REQUIRED)
 find_package(rclpy REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(std_srvs REQUIRED)
 find_package(visualization_msgs REQUIRED)
+find_package(tf2 REQUIRED)
 find_package(pcl_ros REQUIRED)
 find_package(pcl_conversions REQUIRED)
 find_package(tf2_ros REQUIRED)
@@ -118,7 +127,9 @@ set(dependencies
   geometry_msgs
   nav_msgs
   sensor_msgs
+  std_srvs
   visualization_msgs
+  tf2
   cv_bridge
   vikit_common
   vikit_ros
@@ -166,6 +177,7 @@ target_link_libraries(imu_proc ${COMMON_DEPENDENCIES})
 add_executable(fastlivo_mapping src/main.cpp)
 
 ament_target_dependencies(fastlivo_mapping ${dependencies})
+ament_target_dependencies(fastlivo_mapping rcl rcl_yaml_param_parser)
 
 # Link libraries to the executable
 target_link_libraries(fastlivo_mapping
@@ -181,6 +193,18 @@ target_link_libraries(fastlivo_mapping
   fmt::fmt
   Boost::filesystem
 )
+
+include(CTest)
+if(BUILD_TESTING)
+  add_executable(pcl_cloud_lifetime_test test/pcl_cloud_lifetime_test.cpp)
+  target_link_libraries(pcl_cloud_lifetime_test ${PCL_LIBRARIES})
+  add_test(NAME pcl_cloud_lifetime_test COMMAND pcl_cloud_lifetime_test)
+
+  add_executable(frame_transforms_test test/frame_transforms_test.cpp)
+  target_include_directories(frame_transforms_test PRIVATE include)
+  ament_target_dependencies(frame_transforms_test tf2)
+  add_test(NAME frame_transforms_test COMMAND frame_transforms_test)
+endif()
 
 # Link mimalloc if found
 if(mimalloc_FOUND)
@@ -205,6 +229,7 @@ ament_export_dependencies(
   geometry_msgs
   nav_msgs
   sensor_msgs
+  tf2
   pcl_ros
   pcl_conversions
   tf2_ros

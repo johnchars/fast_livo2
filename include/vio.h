@@ -79,7 +79,7 @@ class VOXEL_POINTS {
 class VIOManager {
  public:
   int grid_size;
-  vk::AbstractCamera* cam;
+  vk::AbstractCamera* cam = nullptr;
   vk::EquidistantCamera* equidistant_cam;
   // vk::PinholeCamera *pinhole_cam;
   StatesGroup* state;
@@ -104,7 +104,7 @@ class VIOManager {
 
   double img_point_cov, outlier_threshold, ncc_thre;
 
-  SubSparseMap* visual_submap;
+  SubSparseMap* visual_submap = nullptr;
   std::vector<std::vector<V3D>> rays_with_sample_points;
 
   double compute_jacobian_time, update_ekf_time;
@@ -113,6 +113,7 @@ class VIOManager {
   // double ave_ekf_time = 0;
 
   int frame_count = 0;
+  int cnt = 1;  // COLMAP image number, reset with this mapping session.
   bool plot_flag;
 
   Eigen::Matrix<double, DIM_STATE, DIM_STATE> G, H_T_H;
@@ -141,6 +142,7 @@ class VIOManager {
   void setImuToLidarExtrinsic(const V3D& transl, const M3D& rot);
   void setLidarToCameraExtrinsic(vector<double>& R, vector<double>& P);
   void initializeVIO();
+  void initializeOutputFiles();
   void getImagePatch(cv::Mat img, V2D pc, float* patch_tmp, int level);
   void computeProjectionJacobian(V3D p, MD(2, 3) & J);
   void computeJacobianAndUpdateEKF(cv::Mat img);

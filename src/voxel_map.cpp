@@ -46,7 +46,9 @@ void loadVoxelConfig(rclcpp::Node::SharedPtr& node, VoxelMapConfig& voxel_config
   // declare parameter
   auto try_declare = [node]<typename ParameterT>(const std::string& name, const ParameterT& default_value) {
     if (!node->has_parameter(name)) {
-      return node->declare_parameter<ParameterT>(name, default_value);
+      rcl_interfaces::msg::ParameterDescriptor descriptor;
+      descriptor.dynamic_typing = node->has_parameter("managed_mode") && node->get_parameter("managed_mode").as_bool();
+      return node->declare_parameter<ParameterT>(name, default_value, descriptor);
     } else {
       return node->get_parameter(name).get_value<ParameterT>();
     }

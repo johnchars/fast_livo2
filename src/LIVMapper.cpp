@@ -13,8 +13,10 @@ which is included as part of this source code package.
 #include <vikit/camera_loader.h>
 #include <boost/filesystem.hpp>
 #include <chrono>
+#include <cmath>
 #include <sstream>
 #include "LIVMapper.h"
+#include "utils/frame_transforms.h"
 
 namespace {
 std::string FormatVector(const std::vector<double>& values) {
@@ -44,12 +46,14 @@ double ToMilliseconds(const std::chrono::steady_clock::duration& duration) {
   } while (0)
 
 using namespace Sophus;
-LIVMapper::LIVMapper(rclcpp::Node::SharedPtr& node, std::string node_name, const rclcpp::NodeOptions& options)
-    : node(std::make_shared<rclcpp::Node>(node_name, options)), extT(0, 0, 0), extR(M3D::Identity()) {
+LIVMapper::LIVMapper(rclcpp::Node::SharedPtr& node, std::string node_name, const rclcpp::NodeOptions& options,
+                     bool initialize_output)
+    : node(node ? node : std::make_shared<rclcpp::Node>(node_name, options)), extT(0, 0, 0), extR(M3D::Identity()) {
   extrinT.assign(3, 0.0);
   extrinR.assign(9, 0.0);
   cameraextrinT.assign(3, 0.0);
   cameraextrinR.assign(9, 0.0);
+  node = this->node;
 
   p_pre.reset(new Preprocess());
   p_imu.reset(new ImuProcess());
@@ -69,8 +73,8 @@ LIVMapper::LIVMapper(rclcpp::Node::SharedPtr& node, std::string node_name, const
   voxelmap_manager.reset(new VoxelMapManager(voxel_config));
   vio_manager.reset(new VIOManager());
   root_dir = ROOT_DIR;
-  initializeFiles();
-  initializeComponents(this->node);  // initialize components errors
+  initializeComponents(this->node);
+  if (initialize_output) initializeFiles();
   path.header.stamp = this->node->now();
   path.header.frame_id = world_frame_id;
 }
@@ -81,7 +85,9 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr& node) {
   // declare parameters
   auto try_declare = [node]<typename ParameterT>(const std::string& name, const ParameterT& default_value) {
     if (!node->has_parameter(name)) {
-      return node->declare_parameter<ParameterT>(name, default_value);
+      rcl_interfaces::msg::ParameterDescriptor descriptor;
+      descriptor.dynamic_typing = node->has_parameter("managed_mode") && node->get_parameter("managed_mode").as_bool();
+      return node->declare_parameter<ParameterT>(name, default_value, descriptor);
     } else {
       return node->get_parameter(name).get_value<ParameterT>();
     }
@@ -140,11 +146,15 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr& node) {
   try_declare.template operator()<vector<double>>("extrin_calib.extrinsic_R", vector<double> {});
   try_declare.template operator()<vector<double>>("extrin_calib.Pcl", vector<double> {});
   try_declare.template operator()<vector<double>>("extrin_calib.Rcl", vector<double> {});
-  // frames.* 不给可用默认值：留空字符串，读取后校验，缺失即报错退出。
-  // 这样坐标系命名只有配置文件一个来源，代码里不残留任何硬编码 frame 名。
+  // 坐标系命名只从配置读取，不在代码中硬编码。world/body 必填；
+  // state/lidar/publish 留空时分别启用兼容模式或关闭相应的可选变换。
   try_declare.template operator()<std::string>("frames.world_frame_id", "");
   try_declare.template operator()<std::string>("frames.body_frame_id", "");
+  try_declare.template operator()<std::string>("frames.state_frame_id", "");
+  try_declare.template operator()<std::string>("frames.lidar_frame_id", "");
   try_declare.template operator()<std::string>("frames.publish_frame_id", "");
+  try_declare.template operator()<double>("frames.publish_tf_lookup_timeout", 0.0);
+  try_declare.template operator()<double>("frames.publish_tf_fallback_max_age", 0.02);
   try_declare.template operator()<double>("debug.plot_time", -10);
   try_declare.template operator()<int>("debug.frame_cnt", 6);
   try_declare.template operator()<bool>("debug.pub_tf_en", true);
@@ -218,7 +228,11 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr& node) {
   this->node->get_parameter("extrin_calib.Rcl", cameraextrinR);
   this->node->get_parameter("frames.world_frame_id", world_frame_id);
   this->node->get_parameter("frames.body_frame_id", body_frame_id);
+  this->node->get_parameter("frames.state_frame_id", state_frame_id);
+  this->node->get_parameter("frames.lidar_frame_id", lidar_frame_id);
   this->node->get_parameter("frames.publish_frame_id", publish_frame_id);
+  this->node->get_parameter("frames.publish_tf_lookup_timeout", publish_tf_lookup_timeout);
+  this->node->get_parameter("frames.publish_tf_fallback_max_age", publish_tf_fallback_max_age);
   // 坐标系名必须由配置提供。缺失时直接抛出，而不是回落到某个内置名字，
   // 否则 TF 树会静默挂到一个谁都不知道的 frame 上。
   if (world_frame_id.empty() || body_frame_id.empty()) {
@@ -230,9 +244,23 @@ void LIVMapper::readParameters(rclcpp::Node::SharedPtr& node) {
     throw std::runtime_error("frames.world_frame_id and frames.body_frame_id must differ; both are '" +
                              world_frame_id + "'");
   }
+  if (state_frame_id == world_frame_id) {
+    throw std::runtime_error("frames.state_frame_id must differ from frames.world_frame_id; both are '"
+                             + world_frame_id + "'");
+  }
   if (publish_frame_id == world_frame_id) {
     throw std::runtime_error("frames.publish_frame_id must differ from frames.world_frame_id; both are '"
                              + world_frame_id + "'");
+  }
+  if (state_frame_id.empty()) {
+    RCLCPP_WARN(this->node->get_logger(),
+                "frames.state_frame_id is empty; using legacy behavior that treats the IMU state as '%s'. "
+                "Set state_frame_id and lidar_frame_id for a physically correct body pose.",
+                body_frame_id.c_str());
+  }
+  if (publish_tf_lookup_timeout < 0.0 || publish_tf_fallback_max_age < 0.0) {
+    throw std::runtime_error("frames.publish_tf_lookup_timeout and frames.publish_tf_fallback_max_age "
+                             "must be non-negative");
   }
   this->node->get_parameter("debug.plot_time", plot_time);
   this->node->get_parameter("debug.frame_cnt", frame_cnt);
@@ -329,8 +357,14 @@ void LIVMapper::logLoadedParameters() const {
   RCLCPP_INFO(logger, "  [frames]");
   RCLCPP_INFO(logger, "    frames.world_frame_id: %s", world_frame_id.c_str());
   RCLCPP_INFO(logger, "    frames.body_frame_id: %s", body_frame_id.c_str());
+  RCLCPP_INFO(logger, "    frames.state_frame_id: %s",
+              state_frame_id.empty() ? "<legacy: body_frame_id>" : state_frame_id.c_str());
+  RCLCPP_INFO(logger, "    frames.lidar_frame_id: %s",
+              lidar_frame_id.empty() ? "<not configured>" : lidar_frame_id.c_str());
   RCLCPP_INFO(logger, "    frames.publish_frame_id: %s",
               publish_frame_id.empty() ? "<disabled>" : publish_frame_id.c_str());
+  RCLCPP_INFO(logger, "    frames.publish_tf_lookup_timeout: %.12g", publish_tf_lookup_timeout);
+  RCLCPP_INFO(logger, "    frames.publish_tf_fallback_max_age: %.12g", publish_tf_fallback_max_age);
 
   RCLCPP_INFO(logger, "  [debug]");
   RCLCPP_INFO(logger, "    debug.plot_time: %.12g", plot_time);
@@ -350,6 +384,9 @@ void LIVMapper::logLoadedParameters() const {
 }
 
 void LIVMapper::initializeComponents(rclcpp::Node::SharedPtr& node) {
+  if (extrinT.size() != 3 || extrinR.size() != 9 || cameraextrinT.size() != 3 || cameraextrinR.size() != 9) {
+    throw std::runtime_error("Extrinsic translations must have 3 values and rotations 9 values");
+  }
   downSizeFilterSurf.setLeafSize(filter_size_surf_min, filter_size_surf_min, filter_size_surf_min);
 
   // extrinT.assign({0.04165, 0.02326, -0.0284});
@@ -359,10 +396,29 @@ void LIVMapper::initializeComponents(rclcpp::Node::SharedPtr& node) {
 
   extT << VEC_FROM_ARRAY(extrinT);
   extR << MAT_FROM_ARRAY(extrinR);
+  body_to_state_transform.setIdentity();
+  if (!state_frame_id.empty() && state_frame_id == lidar_frame_id
+      && (!extT.isZero(1e-9) || !extR.isApprox(M3D::Identity(), 1e-9))) {
+    throw std::runtime_error("frames.state_frame_id and frames.lidar_frame_id cannot name the same frame when "
+                             "extrin_calib.extrinsic_R/T is non-identity");
+  }
 
   voxelmap_manager->extT_ << VEC_FROM_ARRAY(extrinT);
   voxelmap_manager->extR_ << MAT_FROM_ARRAY(extrinR);
   voxelmap_manager->world_frame_id_ = world_frame_id;
+
+  if (node->has_parameter("managed_mode") && node->get_parameter("managed_mode").as_bool()) {
+    // vikit declares optional camera values on demand. Declare them as
+    // reloadable too so an omitted key does not retain another profile's value.
+    rcl_interfaces::msg::ParameterDescriptor descriptor;
+    descriptor.dynamic_typing = true;
+    for (const auto* key : {"camera.d0", "camera.d1", "camera.d2", "camera.d3", "camera.scale"}) {
+      if (!node->has_parameter(key))
+        node->declare_parameter<double>(key, std::string(key) == "camera.scale" ? 1.0 : 0.0, descriptor, true);
+    }
+    if (!node->has_parameter("camera.calib_file"))
+      node->declare_parameter<std::string>("camera.calib_file", "", descriptor, true);
+  }
 
   if (!vk::camera_loader::loadFromRosNs(this->node, "camera", vio_manager->cam))
     throw std::runtime_error("Camera model not correctly specified.");
@@ -455,6 +511,7 @@ void LIVMapper::initializeFiles() {
       }
     }
   }
+  vio_manager->initializeOutputFiles();
   if (colmap_output_en)
     fout_points.open(std::string(ROOT_DIR) + "Log/Colmap/sparse/0/points3D.txt", std::ios::out);
   if (pcd_save_interval > 0)
@@ -479,10 +536,10 @@ void LIVMapper::initializeSubscribersAndPublishers(rclcpp::Node::SharedPtr& node
   }
   sub_imu = this->node->create_subscription<sensor_msgs::msg::Imu>(
       imu_topic, 20000, std::bind(&LIVMapper::imu_cbk, this, std::placeholders::_1));
-  if (enable_image_processing) {
+  if (img_en && enable_image_processing) {
     sub_img_compressed = this->node->create_subscription<sensor_msgs::msg::CompressedImage>(
         img_topic, 20000, std::bind(&LIVMapper::jpeg_callback, this, std::placeholders::_1));
-  } else {
+  } else if (img_en) {
     sub_img = this->node->create_subscription<sensor_msgs::msg::Image>(
         img_topic, 20000, std::bind(&LIVMapper::img_cbk, this, std::placeholders::_1));
   }
@@ -503,7 +560,9 @@ void LIVMapper::initializeSubscribersAndPublishers(rclcpp::Node::SharedPtr& node
   // pubLaserCloudDynRmed = this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/dyn_obj_removed", 100);
   // pubLaserCloudDynDbg = this->node->create_publisher<sensor_msgs::msg::PointCloud2>("/dyn_obj_dbg_hist", 100);
   mavros_pose_publisher = this->node->create_publisher<geometry_msgs::msg::PoseStamped>("/mavros/vision_pose/pose", 10);
-  if (!publish_frame_id.empty() && publish_frame_id != body_frame_id) {
+  // 只有状态原点或发布 frame 需要换算时才监听 TF；旧配置的兼容模式不引入额外 DDS 订阅。
+  const bool needs_tf = !state_frame_id.empty() || (!publish_frame_id.empty() && publish_frame_id != body_frame_id);
+  if (needs_tf) {
     tf_buffer = std::make_shared<tf2_ros::Buffer>(this->node->get_clock());
     tf_listener = std::make_shared<tf2_ros::TransformListener>(*tf_buffer, this->node, true);
   }
@@ -750,8 +809,6 @@ void LIVMapper::handleLIO() {
   }
 
   if (pose_output_en) {
-    static bool pos_opend = false;
-    static int ocount = 0;
     std::ofstream outFile, evoFile;
     if (!pos_opend) {
       evoFile.open(std::string(ROOT_DIR) + "Log/result/" + seq_name + ".txt", std::ios::out);
@@ -763,15 +820,16 @@ void LIVMapper::handleLIO() {
       if (!evoFile.is_open())
         RCLCPP_ERROR(this->node->get_logger(), "open fail\n");
     }
-    Eigen::Matrix4d outT;
-    Eigen::Quaterniond q(_state.rot_end);
-    evoFile << std::fixed;
-    evoFile << LidarMeasures.last_lio_update_time << " " << _state.pos_end[0] << " " << _state.pos_end[1] << " "
-            << _state.pos_end[2] << " " << q.x() << " " << q.y() << " " << q.z() << " " << q.w() << std::endl;
+    tf2::Transform world_to_body;
+    if (computeBodyTransform(worldToStateTransform(_state), world_to_body)) {
+      const tf2::Quaternion q = world_to_body.getRotation();
+      evoFile << std::fixed << LidarMeasures.last_lio_update_time << " " << world_to_body.getOrigin().x() << " "
+              << world_to_body.getOrigin().y() << " " << world_to_body.getOrigin().z() << " " << q.x() << " "
+              << q.y() << " " << q.z() << " " << q.w() << std::endl;
+    }
   }
 
   euler_cur = RotMtoEuler(_state.rot_end);
-  geoQuat = tf::createQuaternionMsgFromRollPitchYaw(euler_cur(0), euler_cur(1), euler_cur(2));
   auto publish_odom_begin = std::chrono::steady_clock::now();
   publish_odometry(pubOdomAftMapped);
   auto publish_odom_end = std::chrono::steady_clock::now();
@@ -926,56 +984,46 @@ void LIVMapper::savePCD() {
 }
 
 void LIVMapper::run(rclcpp::Node::SharedPtr& node) {
-  rclcpp::Rate rate(1000);
+  rclcpp::WallRate rate(1000);
   while (rclcpp::ok()) {
-    auto loop_begin = std::chrono::steady_clock::now();
-
-    auto spin_begin = std::chrono::steady_clock::now();
-    rclcpp::spin_some(this->node);
-    auto spin_end = std::chrono::steady_clock::now();
-
-    auto sync_begin = std::chrono::steady_clock::now();
-    bool synced = sync_packages(LidarMeasures);
-    auto sync_end = std::chrono::steady_clock::now();
-    if (!synced) {
-      double spin_ms = ToMilliseconds(spin_end - spin_begin);
-      double sync_ms = ToMilliseconds(sync_end - sync_begin);
-      double loop_ms = ToMilliseconds(sync_end - loop_begin);
-      if (spin_ms > 100) {
-        LIV_TIMING_LOG(this->node->get_logger(),
-                    "[run] spin_some: %.3f ms, sync_packages: %.3f ms (not ready), buffers lidar=%zu imu=%zu img=%zu, "
-                    "loop: %.3f ms",
-                    spin_ms, sync_ms, lid_raw_data_buffer.size(), imu_buffer.size(), img_buffer.size(), loop_ms);
-      }
-      rate.sleep();
-      continue;
-    }
-
-    auto first_frame_begin = std::chrono::steady_clock::now();
-    handleFirstFrame();
-    auto first_frame_end = std::chrono::steady_clock::now();
-
-    auto imu_begin = std::chrono::steady_clock::now();
-    processImu();
-    auto imu_end = std::chrono::steady_clock::now();
-
-    auto mapping_begin = std::chrono::steady_clock::now();
-    stateEstimationAndMapping();
-    auto mapping_end = std::chrono::steady_clock::now();
-
-    double spin_ms = ToMilliseconds(spin_end - spin_begin);
-    double sync_ms = ToMilliseconds(sync_end - sync_begin);
-    double first_frame_ms = ToMilliseconds(first_frame_end - first_frame_begin);
-    double imu_ms = ToMilliseconds(imu_end - imu_begin);
-    double mapping_ms = ToMilliseconds(mapping_end - mapping_begin);
-    double loop_ms = ToMilliseconds(mapping_end - loop_begin);
-    LIV_TIMING_LOG(this->node->get_logger(),
-                "[run] spin_some: %.3f ms, sync_packages: %.3f ms, handleFirstFrame: %.3f ms, processImu: %.3f ms, "
-                "stateEstimationAndMapping: %.3f ms, buffers lidar=%zu imu=%zu img=%zu, loop: %.3f ms",
-                spin_ms, sync_ms, first_frame_ms, imu_ms, mapping_ms, lid_raw_data_buffer.size(), imu_buffer.size(),
-                img_buffer.size(), loop_ms);
+    processOnce();
+    rate.sleep();
   }
   savePCD();
+}
+
+void LIVMapper::processOnce(bool spin_node) {
+  auto loop_begin = std::chrono::steady_clock::now();
+  auto spin_begin = std::chrono::steady_clock::now();
+  if (spin_node) rclcpp::spin_some(this->node);
+  auto spin_end = std::chrono::steady_clock::now();
+  auto sync_begin = std::chrono::steady_clock::now();
+  bool synced = sync_packages(LidarMeasures);
+  auto sync_end = std::chrono::steady_clock::now();
+  if (!synced) {
+    if (ToMilliseconds(spin_end - spin_begin) > 100) {
+      LIV_TIMING_LOG(this->node->get_logger(),
+          "[run] spin_some: %.3f ms, sync_packages: %.3f ms (not ready), buffers lidar=%zu imu=%zu img=%zu, loop: %.3f ms",
+          ToMilliseconds(spin_end - spin_begin), ToMilliseconds(sync_end - sync_begin),
+          lid_raw_data_buffer.size(), imu_buffer.size(), img_buffer.size(), ToMilliseconds(sync_end - loop_begin));
+    }
+    return;
+  }
+  auto first_frame_begin = std::chrono::steady_clock::now();
+  handleFirstFrame();
+  auto first_frame_end = std::chrono::steady_clock::now();
+  auto imu_begin = std::chrono::steady_clock::now();
+  processImu();
+  auto imu_end = std::chrono::steady_clock::now();
+  auto mapping_begin = std::chrono::steady_clock::now();
+  stateEstimationAndMapping();
+  auto mapping_end = std::chrono::steady_clock::now();
+  LIV_TIMING_LOG(this->node->get_logger(),
+      "[run] spin_some: %.3f ms, sync_packages: %.3f ms, handleFirstFrame: %.3f ms, processImu: %.3f ms, stateEstimationAndMapping: %.3f ms, buffers lidar=%zu imu=%zu img=%zu, loop: %.3f ms",
+      ToMilliseconds(spin_end - spin_begin), ToMilliseconds(sync_end - sync_begin),
+      ToMilliseconds(first_frame_end - first_frame_begin), ToMilliseconds(imu_end - imu_begin),
+      ToMilliseconds(mapping_end - mapping_begin), lid_raw_data_buffer.size(), imu_buffer.size(),
+      img_buffer.size(), ToMilliseconds(mapping_end - loop_begin));
 }
 
 void LIVMapper::prop_imu_once(StatesGroup& imu_prop_state, const double dt, V3D acc_avr, V3D angvel_avr) {
@@ -1005,7 +1053,6 @@ void LIVMapper::imu_prop_callback() {
   mtx_buffer_imu_prop.lock();
   new_imu = false;  // 控制 propagate 频率和 IMU 频率一致
   if (imu_prop_enable && !prop_imu_buffer.empty()) {
-    static double last_t_from_lidar_end_time = 0;
     if (state_update_flg) {
       imu_propagate = latest_ekf_state;
       // drop all useless imu pkg
@@ -1034,18 +1081,13 @@ void LIVMapper::imu_prop_callback() {
       last_t_from_lidar_end_time = t_from_lidar_end_time;
     }
 
-    V3D posi, vel_i;
-    Eigen::Quaterniond q;
-    posi = imu_propagate.pos_end;
-    vel_i = imu_propagate.vel_end;
-    q = Eigen::Quaterniond(imu_propagate.rot_end);
-    tf2::Transform world_to_body;
-    world_to_body.setOrigin(tf2::Vector3(posi.x(), posi.y(), posi.z()));
-    world_to_body.setRotation(tf2::Quaternion(q.x(), q.y(), q.z(), q.w()));
+    const V3D vel_i = imu_propagate.vel_end;
+    const tf2::Transform world_to_state = fast_livo::frame_transforms::makeTransform(
+        imu_propagate.rot_end, imu_propagate.pos_end);
 
     tf2::Transform world_to_publish;
     const rclcpp::Time stamp(newest_imu.header.stamp);
-    if (computePublishedTransform(world_to_body, stamp, world_to_publish)) {
+    if (computePublishedTransform(world_to_state, stamp, world_to_publish)) {
       imu_prop_odom.header.frame_id = world_frame_id;
       imu_prop_odom.child_frame_id = publishedChildFrame();
       imu_prop_odom.header.stamp = newest_imu.header.stamp;
@@ -1053,12 +1095,21 @@ void LIVMapper::imu_prop_callback() {
       imu_prop_odom.pose.pose.position.y = world_to_publish.getOrigin().y();
       imu_prop_odom.pose.pose.position.z = world_to_publish.getOrigin().z();
       imu_prop_odom.pose.pose.orientation = tf2::toMsg(world_to_publish.getRotation());
+      fillPoseCovariance(imu_propagate, world_to_publish, imu_prop_odom.pose.covariance);
+      imu_prop_odom.twist = geometry_msgs::msg::TwistWithCovariance();
       if (publish_frame_id.empty() || publish_frame_id == body_frame_id) {
-        imu_prop_odom.twist.twist.linear.x = vel_i.x();
-        imu_prop_odom.twist.twist.linear.y = vel_i.y();
-        imu_prop_odom.twist.twist.linear.z = vel_i.z();
-      } else {
-        imu_prop_odom.twist = geometry_msgs::msg::TwistWithCovariance();
+        const V3D angular_velocity_state(newest_imu.angular_velocity.x - imu_propagate.bias_g.x(),
+                                         newest_imu.angular_velocity.y - imu_propagate.bias_g.y(),
+                                         newest_imu.angular_velocity.z - imu_propagate.bias_g.z());
+        const tf2::Transform state_to_body = world_to_state.inverse() * world_to_publish;
+        const auto body_twist = fast_livo::frame_transforms::transformRigidBodyTwist(
+            vel_i, angular_velocity_state, imu_propagate.rot_end, state_to_body);
+        imu_prop_odom.twist.twist.linear.x = body_twist.linear.x();
+        imu_prop_odom.twist.twist.linear.y = body_twist.linear.y();
+        imu_prop_odom.twist.twist.linear.z = body_twist.linear.z();
+        imu_prop_odom.twist.twist.angular.x = body_twist.angular.x();
+        imu_prop_odom.twist.twist.angular.y = body_twist.angular.y();
+        imu_prop_odom.twist.twist.angular.z = body_twist.angular.z();
       }
       pubImuPropOdom->publish(imu_prop_odom);
     }
@@ -1121,6 +1172,7 @@ void LIVMapper::RGBpointBodyToWorld(PointType const* const pi, PointType* const 
 void LIVMapper::standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::ConstSharedPtr& msg) {
   if (!lidar_en)
     return;
+  observeLidarMessageFrame(msg->header.frame_id);
   static auto last_std_pcl_cbk_time = std::chrono::time_point<std::chrono::steady_clock> {};
   static double last_std_lidar_header_time = -1.0;
   auto std_pcl_cbk_now = std::chrono::steady_clock::now();
@@ -1170,6 +1222,7 @@ void LIVMapper::livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::ConstShar
     // TODO 第一次打印提示日志
     return;
   }
+  observeLidarMessageFrame(msg_in->header.frame_id);
   static auto last_livox_cbk_time = std::chrono::time_point<std::chrono::steady_clock> {};
   static double last_livox_header_time = -1.0;
   auto livox_cbk_now = std::chrono::steady_clock::now();
@@ -1243,6 +1296,8 @@ void LIVMapper::livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::ConstShar
 void LIVMapper::imu_cbk(const sensor_msgs::msg::Imu::ConstSharedPtr& msg_in) {
   if (!imu_en)
     return;
+
+  observeImuMessageFrame(msg_in->header.frame_id);
 
   if (last_timestamp_lidar < 0.0)
     return;
@@ -1660,12 +1715,133 @@ rclcpp::Time LIVMapper::CurrentBackendStamp() const {
   return rclcpp::Time(static_cast<int64_t>(stamp_sec * 1e9));
 }
 
+void LIVMapper::observeImuMessageFrame(const std::string& frame_id) {
+  if (frame_id.empty() || frame_id == detected_imu_message_frame_id) {
+    return;
+  }
+  if (!detected_imu_message_frame_id.empty()) {
+    RCLCPP_ERROR(node->get_logger(), "IMU message frame changed from '%s' to '%s'; estimator state frame remains '%s'",
+                 detected_imu_message_frame_id.c_str(), frame_id.c_str(),
+                 state_frame_id.empty() ? body_frame_id.c_str() : state_frame_id.c_str());
+  } else {
+    RCLCPP_INFO(node->get_logger(),
+                "Detected IMU message frame '%s'; estimator state origin is configured as '%s' and is not inferred "
+                "from the message header",
+                frame_id.c_str(), state_frame_id.empty() ? body_frame_id.c_str() : state_frame_id.c_str());
+  }
+  detected_imu_message_frame_id = frame_id;
+}
+
+void LIVMapper::observeLidarMessageFrame(const std::string& frame_id) {
+  if (frame_id.empty() || frame_id == detected_lidar_message_frame_id) {
+    return;
+  }
+  if (!detected_lidar_message_frame_id.empty()) {
+    RCLCPP_ERROR(node->get_logger(), "LiDAR message frame changed from '%s' to '%s'",
+                 detected_lidar_message_frame_id.c_str(), frame_id.c_str());
+  } else {
+    RCLCPP_INFO(node->get_logger(), "Detected LiDAR message frame '%s'", frame_id.c_str());
+  }
+  detected_lidar_message_frame_id = frame_id;
+  if (!lidar_frame_id.empty() && lidar_frame_id != frame_id) {
+    RCLCPP_WARN(node->get_logger(), "Configured frames.lidar_frame_id '%s' differs from LiDAR message frame '%s'",
+                lidar_frame_id.c_str(), frame_id.c_str());
+  }
+}
+
+tf2::Transform LIVMapper::worldToStateTransform(const StatesGroup& state) const {
+  return fast_livo::frame_transforms::makeTransform(state.rot_end, state.pos_end);
+}
+
+bool LIVMapper::resolveBodyToStateTransform(tf2::Transform& body_to_state) {
+  if (body_to_state_resolved) {
+    body_to_state = body_to_state_transform;
+    return true;
+  }
+
+  if (state_frame_id.empty() || state_frame_id == body_frame_id) {
+    body_to_state_transform.setIdentity();
+    body_to_state_resolved = true;
+    body_to_state = body_to_state_transform;
+    return true;
+  }
+  if (!tf_buffer) {
+    RCLCPP_ERROR_THROTTLE(node->get_logger(), *node->get_clock(), 5000,
+                          "Cannot resolve %s -> %s because the TF buffer is unavailable", body_frame_id.c_str(),
+                          state_frame_id.c_str());
+    return false;
+  }
+
+  std::string direct_error;
+  try {
+    const auto body_to_state_msg =
+        tf_buffer->lookupTransform(body_frame_id, state_frame_id, tf2::TimePointZero);
+    tf2::fromMsg(body_to_state_msg.transform, body_to_state_transform);
+    body_to_state_resolved = true;
+    RCLCPP_INFO(node->get_logger(), "Resolved %s -> %s directly from TF: translation=(%.6f, %.6f, %.6f)",
+                body_frame_id.c_str(), state_frame_id.c_str(), body_to_state_transform.getOrigin().x(),
+                body_to_state_transform.getOrigin().y(), body_to_state_transform.getOrigin().z());
+    body_to_state = body_to_state_transform;
+    return true;
+  } catch (const tf2::TransformException& exception) {
+    direct_error = exception.what();
+  }
+
+  const std::string& effective_lidar_frame =
+      lidar_frame_id.empty() ? detected_lidar_message_frame_id : lidar_frame_id;
+  if (effective_lidar_frame.empty()) {
+    RCLCPP_WARN_THROTTLE(
+        node->get_logger(), *node->get_clock(), 5000,
+        "Cannot resolve %s -> %s: direct TF failed (%s), and no frames.lidar_frame_id or LiDAR message frame is available",
+        body_frame_id.c_str(), state_frame_id.c_str(), direct_error.c_str());
+    return false;
+  }
+
+  try {
+    const auto body_to_lidar_msg =
+        tf_buffer->lookupTransform(body_frame_id, effective_lidar_frame, tf2::TimePointZero);
+    tf2::Transform body_to_lidar;
+    tf2::fromMsg(body_to_lidar_msg.transform, body_to_lidar);
+    const tf2::Transform state_to_lidar = fast_livo::frame_transforms::makeTransform(extR, extT);
+    body_to_state_transform = fast_livo::frame_transforms::deriveBodyToState(body_to_lidar, state_to_lidar);
+    body_to_state_resolved = true;
+    RCLCPP_INFO(node->get_logger(),
+                "Derived %s -> %s from %s -> %s and T_state_lidar: translation=(%.6f, %.6f, %.6f)",
+                body_frame_id.c_str(), state_frame_id.c_str(), body_frame_id.c_str(), effective_lidar_frame.c_str(),
+                body_to_state_transform.getOrigin().x(), body_to_state_transform.getOrigin().y(),
+                body_to_state_transform.getOrigin().z());
+    body_to_state = body_to_state_transform;
+    return true;
+  } catch (const tf2::TransformException& exception) {
+    RCLCPP_WARN_THROTTLE(node->get_logger(), *node->get_clock(), 5000,
+                         "Cannot resolve %s -> %s: direct TF failed (%s), and %s -> %s is unavailable (%s)",
+                         body_frame_id.c_str(), state_frame_id.c_str(), direct_error.c_str(), body_frame_id.c_str(),
+                         effective_lidar_frame.c_str(), exception.what());
+    return false;
+  }
+}
+
+bool LIVMapper::computeBodyTransform(const tf2::Transform& world_to_state, tf2::Transform& world_to_body) {
+  tf2::Transform body_to_state;
+  if (!resolveBodyToStateTransform(body_to_state)) {
+    return false;
+  }
+  world_to_body = world_to_state * body_to_state.inverse();
+  return true;
+}
+
 const std::string& LIVMapper::publishedChildFrame() const {
   return publish_frame_id.empty() ? body_frame_id : publish_frame_id;
 }
 
-bool LIVMapper::computePublishedTransform(const tf2::Transform& world_to_body, const rclcpp::Time& stamp,
+bool LIVMapper::computePublishedTransform(const tf2::Transform& world_to_state, const rclcpp::Time& stamp,
                                           tf2::Transform& world_to_publish) {
+  tf2::Transform world_to_body;
+  if (!computeBodyTransform(world_to_state, world_to_body)) {
+    return false;
+  }
+
+  // 第二步：把 world -> body 换算成 world -> publish（可选，publish_frame_id 非空时）。
   if (publish_frame_id.empty() || publish_frame_id == body_frame_id) {
     world_to_publish = world_to_body;
     return true;
@@ -1677,20 +1853,77 @@ bool LIVMapper::computePublishedTransform(const tf2::Transform& world_to_body, c
     return false;
   }
 
+  geometry_msgs::msg::TransformStamped publish_to_body_msg;
   try {
-    const auto publish_to_body_msg =
-        tf_buffer->lookupTransform(publish_frame_id, body_frame_id, stamp, rclcpp::Duration::from_seconds(0.02));
-    tf2::Transform publish_to_body;
-    tf2::fromMsg(publish_to_body_msg.transform, publish_to_body);
-    world_to_publish = world_to_body * publish_to_body.inverse();
-    return true;
-  } catch (const tf2::TransformException& exception) {
-    RCLCPP_WARN_THROTTLE(node->get_logger(), *node->get_clock(), 5000,
-                         "Cannot compute %s -> %s at %.6f because %s -> %s is unavailable: %s", world_frame_id.c_str(),
-                         publish_frame_id.c_str(), stamp.seconds(), publish_frame_id.c_str(), body_frame_id.c_str(),
-                         exception.what());
+    publish_to_body_msg = tf_buffer->lookupTransform(
+        publish_frame_id, body_frame_id, stamp, rclcpp::Duration::from_seconds(publish_tf_lookup_timeout));
+  } catch (const tf2::TransformException& exact_exception) {
+    if (publish_tf_fallback_max_age <= 0.0) {
+      RCLCPP_WARN_THROTTLE(node->get_logger(), *node->get_clock(), 5000,
+                           "Cannot compute %s -> %s at %.6f because exact %s -> %s is unavailable: %s",
+                           world_frame_id.c_str(), publish_frame_id.c_str(), stamp.seconds(), publish_frame_id.c_str(),
+                           body_frame_id.c_str(), exact_exception.what());
+      return false;
+    }
+
+    try {
+      // An exact lookup can fail when wheel odometry trails the LiDAR scan end by a few milliseconds.
+      // Use the newest buffered endpoint only when it is close enough to the requested state timestamp.
+      const rclcpp::Time latest_time(0, 0, stamp.get_clock_type());
+      publish_to_body_msg = tf_buffer->lookupTransform(publish_frame_id, body_frame_id, latest_time,
+                                                       rclcpp::Duration::from_seconds(0.0));
+      const double tf_stamp = stamp2Sec(publish_to_body_msg.header.stamp);
+      const double time_error = tf_stamp > 0.0 ? stamp.seconds() - tf_stamp : 0.0;
+      if (std::fabs(time_error) > publish_tf_fallback_max_age) {
+        RCLCPP_WARN_THROTTLE(
+            node->get_logger(), *node->get_clock(), 5000,
+            "Cannot compute %s -> %s at %.6f: nearest %s -> %s differs by %.3f ms (limit %.3f ms)",
+            world_frame_id.c_str(), publish_frame_id.c_str(), stamp.seconds(), publish_frame_id.c_str(),
+            body_frame_id.c_str(), time_error * 1e3, publish_tf_fallback_max_age * 1e3);
+        return false;
+      }
+      RCLCPP_WARN_THROTTLE(node->get_logger(), *node->get_clock(), 5000,
+                           "Exact %s -> %s TF is unavailable at %.6f; using nearest TF with %.3f ms offset",
+                           publish_frame_id.c_str(), body_frame_id.c_str(), stamp.seconds(), time_error * 1e3);
+    } catch (const tf2::TransformException& fallback_exception) {
+      RCLCPP_WARN_THROTTLE(node->get_logger(), *node->get_clock(), 5000,
+                           "Cannot compute %s -> %s at %.6f because %s -> %s is unavailable: %s",
+                           world_frame_id.c_str(), publish_frame_id.c_str(), stamp.seconds(), publish_frame_id.c_str(),
+                           body_frame_id.c_str(), fallback_exception.what());
+      return false;
+    }
+  }
+
+  tf2::Transform publish_to_body;
+  tf2::fromMsg(publish_to_body_msg.transform, publish_to_body);
+  world_to_publish = world_to_body * publish_to_body.inverse();
+  return true;
+}
+
+void LIVMapper::fillPoseCovariance(const StatesGroup& state, const tf2::Transform& world_to_output,
+                                   std::array<double, 36>& covariance) const {
+  Eigen::Matrix<double, 6, 6> state_covariance = state.cov.block<6, 6>(0, 0);
+  const tf2::Transform world_to_state = worldToStateTransform(state);
+  const tf2::Transform state_to_output = world_to_state.inverse() * world_to_output;
+  const Eigen::Matrix<double, 6, 6> output_covariance = fast_livo::frame_transforms::transformPoseCovariance(
+      state_covariance, state.rot_end, state_to_output);
+  for (size_t row = 0; row < 6; ++row) {
+    for (size_t col = 0; col < 6; ++col) {
+      covariance[row * 6 + col] = output_covariance(row, col);
+    }
+  }
+}
+
+bool LIVMapper::setBodyPose(geometry_msgs::msg::Pose& pose) {
+  tf2::Transform world_to_body;
+  if (!computeBodyTransform(worldToStateTransform(_state), world_to_body)) {
     return false;
   }
+  pose.position.x = world_to_body.getOrigin().x();
+  pose.position.y = world_to_body.getOrigin().y();
+  pose.position.z = world_to_body.getOrigin().z();
+  pose.orientation = tf2::toMsg(world_to_body.getRotation());
+  return true;
 }
 
 void LIVMapper::publish_img_rgb(const image_transport::Publisher& pubImage, VIOManagerPtr vio_manager) {
@@ -1812,8 +2045,7 @@ void LIVMapper::publish_frame_world(
 
   // 检查是否启用了图像处理模式
   if (img_en) {
-    // 静态变量：用于计数已发布的扫描次数，控制发布频率
-    static int pub_num = 1;
+    // 实例计数器随 mapper 重建复位，控制发布频率。
 
     // 将当前帧世界坐标系下的点云累积到 pcl_wait_pub 中
     *pcl_wait_pub += *pcl_w_wait_pub;
@@ -1915,7 +2147,6 @@ void LIVMapper::publish_frame_world(
   if (pcd_save_en) {
     int size = feats_undistort->points.size();
     PointCloudXYZI::Ptr laserCloudWorld(new PointCloudXYZI(size, 1));
-    static int scan_wait_num = 0;
 
     if (img_en) {
       *pcl_wait_save += *laserCloudWorldRGB;
@@ -1939,9 +2170,13 @@ void LIVMapper::publish_frame_world(
           pcd_writer.writeBinary(all_points_dir, *pcl_wait_save_intensity);
           PointCloudXYZI().swap(*pcl_wait_save_intensity);
         }
-        Eigen::Quaterniond q(_state.rot_end);
-        fout_pcd_pos << _state.pos_end[0] << " " << _state.pos_end[1] << " " << _state.pos_end[2] << " " << q.w() << " "
-                     << q.x() << " " << q.y() << " " << q.z() << " " << endl;
+        tf2::Transform world_to_body;
+        if (computeBodyTransform(worldToStateTransform(_state), world_to_body)) {
+          const tf2::Quaternion q = world_to_body.getRotation();
+          fout_pcd_pos << world_to_body.getOrigin().x() << " " << world_to_body.getOrigin().y() << " "
+                       << world_to_body.getOrigin().z() << " " << q.w() << " " << q.x() << " " << q.y() << " "
+                       << q.z() << " " << endl;
+        }
         scan_wait_num = 0;
       }
     }
@@ -1996,28 +2231,17 @@ void LIVMapper::publish_effect_world(
   pubLaserCloudEffect->publish(laserCloudFullRes3);
 }
 
-template <typename T>
-void LIVMapper::set_posestamp(T& out) {
-  // 直接发布滤波器状态，即 IMU 在 world_frame_id 下的位姿。
-  out.position.x = _state.pos_end(0);
-  out.position.y = _state.pos_end(1);
-  out.position.z = _state.pos_end(2);
-  out.orientation.x = geoQuat.x;
-  out.orientation.y = geoQuat.y;
-  out.orientation.z = geoQuat.z;
-  out.orientation.w = geoQuat.w;
-}
-
 void LIVMapper::publish_odometry(const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr& pubOdomAftMapped) {
   const rclcpp::Time stamp = CurrentBackendStamp();
-  tf2::Transform world_to_body;
-  tf2::Quaternion body_rotation(geoQuat.x, geoQuat.y, geoQuat.z, geoQuat.w);
-  body_rotation.normalize();
-  world_to_body.setOrigin(tf2::Vector3(_state.pos_end(0), _state.pos_end(1), _state.pos_end(2)));
-  world_to_body.setRotation(body_rotation);
+  const tf2::Transform world_to_state = worldToStateTransform(_state);
 
   tf2::Transform world_to_publish;
-  if (!computePublishedTransform(world_to_body, stamp, world_to_publish)) {
+  if (!computePublishedTransform(world_to_state, stamp, world_to_publish)) {
+    RCLCPP_WARN_THROTTLE(
+        node->get_logger(), *node->get_clock(), 5000,
+        "Cannot publish %s -> %s at %.6f because a required input TF is unavailable; skipping "
+        "/aft_mapped_to_init%s",
+        world_frame_id.c_str(), publishedChildFrame().c_str(), stamp.seconds(), pub_tf_en ? " and TF" : "");
     return;
   }
 
@@ -2030,16 +2254,8 @@ void LIVMapper::publish_odometry(const rclcpp::Publisher<nav_msgs::msg::Odometry
   odomAftMapped.pose.pose.position.z = world_to_publish.getOrigin().z();
   odomAftMapped.pose.pose.orientation = tf2::toMsg(world_to_publish.getRotation());
 
-  // StatesGroup covariance order is [rotation(0:2), position(3:5), ...], while
-  // nav_msgs/Odometry uses [position, rotation]. Preserve cross-covariances. When publish_frame_id is enabled,
-  // this remains the LIO-state covariance approximation because a TF lookup does not carry wheel-odometry covariance.
-  for (size_t row = 0; row < 6; ++row) {
-    const size_t state_row = row < 3 ? row + 3 : row - 3;
-    for (size_t col = 0; col < 6; ++col) {
-      const size_t state_col = col < 3 ? col + 3 : col - 3;
-      odomAftMapped.pose.covariance[row * 6 + col] = _state.cov(state_row, state_col);
-    }
-  }
+  // Wheel-odometry covariance is not present in TF, so this transforms the LIO covariance only.
+  fillPoseCovariance(_state, world_to_publish, odomAftMapped.pose.covariance);
 
   // TF 广播由 debug.pub_tf_en 控制。tf_broadcaster 在初始化时构造一次，
   // 不能每帧 make_shared：那等于每帧新建并销毁一个 /tf publisher，代价约 1 ms 且会扰动 DDS discovery。
@@ -2061,17 +2277,21 @@ void LIVMapper::publish_odometry(const rclcpp::Publisher<nav_msgs::msg::Odometry
 // 发布MAVLINK使用的位姿，主要是为了和MAVROS兼容，提供给飞控系统使用
 void LIVMapper::publish_mavros(
     const rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr& mavros_pose_publisher) {
-  msg_body_pose.header.stamp = this->node->get_clock()->now();
+  if (!setBodyPose(msg_body_pose.pose)) {
+    return;
+  }
+  msg_body_pose.header.stamp = CurrentBackendStamp();
   msg_body_pose.header.frame_id = world_frame_id;
-  set_posestamp(msg_body_pose.pose);
   mavros_pose_publisher->publish(msg_body_pose);
 }
 
 void LIVMapper::publish_path(const rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr& pubPath) {
   if (!pub_path_en)
     return;
-  set_posestamp(msg_body_pose.pose);
-  msg_body_pose.header.stamp = this->node->get_clock()->now();
+  if (!setBodyPose(msg_body_pose.pose)) {
+    return;
+  }
+  msg_body_pose.header.stamp = CurrentBackendStamp();
   msg_body_pose.header.frame_id = world_frame_id;
   path.poses.push_back(msg_body_pose);
   // 限制轨迹长度：nav_msgs::Path 每次发布都会全量序列化，不限长会导致发布耗时随运行时间线性增长

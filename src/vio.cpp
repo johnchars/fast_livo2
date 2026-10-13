@@ -25,6 +25,7 @@ VIOManager::~VIOManager() {
   for (auto& pair : feat_map)
     delete pair.second;
   feat_map.clear();
+  delete cam;
 }
 
 void VIOManager::setImuToLidarExtrinsic(const V3D& transl, const M3D& rot) {
@@ -35,6 +36,23 @@ void VIOManager::setImuToLidarExtrinsic(const V3D& transl, const M3D& rot) {
 void VIOManager::setLidarToCameraExtrinsic(vector<double>& R, vector<double>& P) {
   Rcl << MAT_FROM_ARRAY(R);
   Pcl << VEC_FROM_ARRAY(P);
+}
+
+void VIOManager::initializeOutputFiles() {
+  if (colmap_output_en) {
+    equidistant_cam = dynamic_cast<vk::EquidistantCamera*>(cam);
+    fout_colmap.open(DEBUG_FILE_DIR("Colmap/sparse/0/images.txt"), ios::out);
+    fout_colmap << "# Image list with two lines of data per image:\n";
+    fout_colmap << "#   IMAGE_ID, QW, QX, QY, QZ, TX, TY, TZ, CAMERA_ID, NAME\n";
+    fout_colmap << "#   POINTS2D[] as (X, Y, POINT3D_ID)\n";
+    fout_camera.open(DEBUG_FILE_DIR("Colmap/sparse/0/cameras.txt"), ios::out);
+    fout_camera << "# Camera list with one line of data per camera:\n";
+    fout_camera << "#   CAMERA_ID, MODEL, WIDTH, HEIGHT, PARAMS[]\n";
+    fout_camera << "1 EQUIDISTANT " << width << " " << height << " " << std::fixed
+                << std::setprecision(6)  // 控制浮点数精度为10位
+                << fx << " " << fy << " " << cx << " " << cy << std::endl;
+    fout_camera.close();
+  }
 }
 
 void VIOManager::initializeVIO() {
@@ -50,6 +68,11 @@ void VIOManager::initializeVIO() {
 
   width = cam->width();
   height = cam->height();
+
+  if (width <= 0 || height <= 0 || fx <= 0 || fy <= 0 || patch_size <= 0 || patch_pyrimid_level <= 0 ||
+      (grid_size <= 10 && (grid_n_height <= 0 || grid_n_height > height))) {
+    throw std::runtime_error("Invalid camera dimensions, focal lengths, VIO patch or grid configuration");
+  }
 
   printf("width: %d, height: %d, scale: %f\n", width, height, image_resize_factor);
   Rci = Rcl * Rli;  // T_target_source 约定方法
@@ -120,20 +143,6 @@ void VIOManager::initializeVIO() {
     // cv::waitKey(1);
   }
 
-  if (colmap_output_en) {
-    equidistant_cam = dynamic_cast<vk::EquidistantCamera*>(cam);
-    fout_colmap.open(DEBUG_FILE_DIR("Colmap/sparse/0/images.txt"), ios::out);
-    fout_colmap << "# Image list with two lines of data per image:\n";
-    fout_colmap << "#   IMAGE_ID, QW, QX, QY, QZ, TX, TY, TZ, CAMERA_ID, NAME\n";
-    fout_colmap << "#   POINTS2D[] as (X, Y, POINT3D_ID)\n";
-    fout_camera.open(DEBUG_FILE_DIR("Colmap/sparse/0/cameras.txt"), ios::out);
-    fout_camera << "# Camera list with one line of data per camera:\n";
-    fout_camera << "#   CAMERA_ID, MODEL, WIDTH, HEIGHT, PARAMS[]\n";
-    fout_camera << "1 EQUIDISTANT " << width << " " << height << " " << std::fixed
-                << std::setprecision(6)  // 控制浮点数精度为10位
-                << fx << " " << fy << " " << cx << " " << cy << std::endl;
-    fout_camera.close();
-  }
   grid_num.resize(length);
   map_index.resize(length);
   map_dist.resize(length);
@@ -1733,7 +1742,7 @@ V3F VIOManager::getInterpolatedPixel(cv::Mat img, V2D pc) {
 }
 
 void VIOManager::dumpDataForColmap() {
-  static int cnt = 1;
+
   std::ostringstream ss;
   ss << std::setw(5) << std::setfill('0') << cnt;
   std::string cnt_str = ss.str();

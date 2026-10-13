@@ -32,23 +32,27 @@
     # TF/里程计输出坐标系。
     frames:
       world_frame_id: "lio" # FAST-LIVO2 局部世界系（首帧重力对齐位置），点云/轨迹的 header.frame_id
-      body_frame_id: "base_link" # 滤波器状态对应的机体 frame，FAST-LIVO2 内部计算 lio -> base_link
-      publish_frame_id: "odom" # 有轮速且外部发布 odom -> base_link 时，换算并发布 lio -> odom；无轮速时设为 ""，直接发布 lio -> base_link
+      body_frame_id: "base_link" # 对外发布的机器人机体 frame
+      state_frame_id: "livox_imu_frame" # 滤波器状态对应的 Mid360 内置 IMU 原点；不能写 livox_frame（它是雷达原点）
+      lidar_frame_id: "livox_frame" # 点云在 TF 树中的 frame；结合 extrinsic_R/T 推导 base_link -> livox_imu_frame
+      publish_frame_id: "odom" # 查询外部 odom -> base_link，换算并发布 lio -> odom
+      publish_tf_lookup_timeout: 0.01 # 精确时刻 TF 查询等待时间，0 表示不阻塞，单位 s
+      publish_tf_fallback_max_age: 0.02 # 精确 TF 不可用时允许使用最近 TF 的最大时间差，单位 s；0 禁用回退
 
     time_offset:
-      imu_time_offset: 0.002 # IMU 相对雷达的时间偏移补偿，单位 s
+      imu_time_offset: 0.0 # MID360 同源时钟的对比基线；正值会在代码中从 IMU 时间戳减去
       img_time_offset: 0.0 # 图像相对雷达的时间偏移补偿，单位 s
       exposure_time_init: 0.0 # 曝光时间初值，单位 s，配合 exposure_estimate_en 在线估计
 
     preprocess:
-      point_filter_num: 1 # 点云抽稀间隔，每 N 个点保留 1 个，越大越省算力
-      filter_size_surf: 0.3 # 当前帧点云体素下采样边长，单位 m
+      point_filter_num: 4 # 点云抽稀间隔，每 N 个点保留 1 个，越大越省算力
+      filter_size_surf: 0.2 # 提高近距离平面的几何约束分辨率，单位 m
       lidar_type: 1 # 1: Livox Avia LiDAR, 2: Lelodyne VLP16, 3: OUST64, 4: L515, 5: XT32, 6: PANDAR128, 7: MID360
       scan_line: 4 # 分线雷达的线束
       blind: 0.5 # 盲区距离
 
     vio:
-      max_iterations: 5 # VIO 每帧 ESIKF 的最大迭代次数
+      max_iterations: 3 # VIO 每帧 ESIKF 的最大迭代次数
       outlier_threshold: 1000 # 78 100 156 #100 200 500 700 infinite
       img_point_cov: 100 # 100 1000
       patch_size: 8 # 直接法图像块边长（像素）
@@ -61,18 +65,18 @@
 
     imu:
       imu_en: true # IMU 预积分/传播开关
-      imu_int_frame: 100 # IMU 静止初始化所用的帧数
+      imu_int_frame: 400 # 约 2 s@200 Hz；启动期间必须保持设备静止
       acc_cov: 0.8 # 0.2  加速度计测量噪声协方差
       gyr_cov: 0.5 # 0.5  陀螺仪测量噪声协方差
       b_acc_cov: 0.001 # 0.1  加速度计零偏随机游走协方差
       b_gyr_cov: 0.001 # 0.1  陀螺仪零偏随机游走协方差
 
     lio:
-      max_iterations: 5 # LIO 每帧 ESIKF 的最大迭代次数
+      max_iterations: 3 # LIO 每帧 ESIKF 的最大迭代次数
       dept_err: 0.02 # 激光测距误差，单位 m，用于计算点的测量协方差
       beam_err: 0.15 # 激光光束角度误差，单位 deg，用于计算点的测量协方差
-      min_eigen_value: 0.005 # 0.005  平面判定阈值：协方差最小特征值小于该值才认为是平面
-      voxel_size: 0.5 # 体素地图根节点边长，单位 m
+      min_eigen_value: 0.0025 # 更严格地接受平面，减少噪声体素引起的相邻帧约束切换
+      voxel_size: 0.4 # 提高室内/近距离场景的体素地图分辨率，单位 m
       max_layer: 2 # 体素八叉树最大细分层数（0 表示不细分）
       max_points_num: 50 # 单个体素内保留的最大点数，超出后停止更新平面
       layer_init_num: [5, 5, 5, 5, 5] # 各层拟合平面所需的最少点数
@@ -87,19 +91,19 @@
       gravity_align_en: true # 如果IMU方向与重力不一致，需要开启
 
     publish:
-      dense_map_en: true # 是否发布稠密（未降采样）点云
+      dense_map_en: false # 是否发布稠密（未降采样）点云
       pub_effect_point_en: false # 是否发布参与本帧优化的有效特征点
       pub_plane_en: false # 是否发布体素地图拟合出的平面，用于可视化调试
       pub_scan_num: 1 # 每累计多少帧发布一次点云
       blind_rgb_points: 0.0 # 上色时忽略的近距离盲区，单位 m，0 表示不忽略
       pub_voxel_size: 0.0 # 点云发布前的体素降采样边长，单位 m，0 表示不降采样
-      pub_path_en: true # 是否发布 /path 轨迹，仅用于 RViz 可视化，不影响定位
+      pub_path_en: false # 是否发布 /path 轨迹，仅用于 RViz 可视化，不影响定位
       path_max_size: 2000 # /path 中保留的最大位姿数，<=0 不限制。Path 每次发布全量序列化，不限长会导致耗时随运行时长线性增长
       path_pub_interval: 10 # 每隔多少帧发布一次 /path，10 Hz 雷达下取 5 即约 2 Hz
 
     debug:
       pub_tf_en: true # 是否广播 world_frame_id -> publish_frame_id；publish_frame_id 为空时广播 world_frame_id -> body_frame_id
-      verbose_timing_en: true # 是否输出每帧各阶段耗时日志，仅在排查性能问题时打开
+      verbose_timing_en: false # 是否输出每帧各阶段耗时日志，仅在排查性能问题时打开
       dump_state_log_en: false # 是否逐帧写 Log/mat_pre.txt、mat_out.txt 状态日志，每帧强制刷盘，慢速存储上代价明显
 
     evo:

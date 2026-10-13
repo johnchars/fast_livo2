@@ -182,6 +182,11 @@ void loadVoxelConfig(rclcpp::Node::SharedPtr& node, VoxelMapConfig& voxel_config
 class VoxelMapManager {
  public:
   VoxelMapManager() = default;
+  ~VoxelMapManager() {
+    for (auto& entry : voxel_map_cache_) {
+      delete entry.second;
+    }
+  }
   VoxelMapConfig config_setting_;
   int current_frame_id_ = 0;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr voxel_map_pub_;

@@ -13,6 +13,7 @@ which is included as part of this source code package.
 #ifndef LIV_MAPPER_H
 #define LIV_MAPPER_H
 
+#include <array>
 #include <cv_bridge/cv_bridge.h>
 #include <tf2/LinearMath/Transform.h>
 #include <tf2_ros/buffer.h>
@@ -30,12 +31,13 @@ which is included as part of this source code package.
 class LIVMapper {
  public:
   LIVMapper(rclcpp::Node::SharedPtr& node, std::string node_name,
-            const rclcpp::NodeOptions& options = rclcpp::NodeOptions());
+            const rclcpp::NodeOptions& options = rclcpp::NodeOptions(), bool initialize_output = true);
   ~LIVMapper();
   void initializeSubscribersAndPublishers(rclcpp::Node::SharedPtr& nh, image_transport::ImageTransport& it_);
   void initializeComponents(rclcpp::Node::SharedPtr& node);
   void initializeFiles();
   void run(rclcpp::Node::SharedPtr& node);
+  void processOnce(bool spin_node = true);
   void gravityAlignment();
   void handleFirstFrame();
   void stateEstimationAndMapping();
@@ -69,13 +71,19 @@ class LIVMapper {
   void publish_mavros(const rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr& mavros_pose_publisher);
   void publish_path(const rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr& pubPath);
   rclcpp::Time CurrentBackendStamp() const;
-  bool computePublishedTransform(const tf2::Transform& world_to_body, const rclcpp::Time& stamp,
+  tf2::Transform worldToStateTransform(const StatesGroup& state) const;
+  bool resolveBodyToStateTransform(tf2::Transform& body_to_state);
+  bool computeBodyTransform(const tf2::Transform& world_to_state, tf2::Transform& world_to_body);
+  bool computePublishedTransform(const tf2::Transform& world_to_state, const rclcpp::Time& stamp,
                                  tf2::Transform& world_to_publish);
+  void fillPoseCovariance(const StatesGroup& state, const tf2::Transform& world_to_output,
+                          std::array<double, 36>& covariance) const;
+  bool setBodyPose(geometry_msgs::msg::Pose& pose);
+  void observeImuMessageFrame(const std::string& frame_id);
+  void observeLidarMessageFrame(const std::string& frame_id);
   const std::string& publishedChildFrame() const;
   void readParameters(rclcpp::Node::SharedPtr& node);
   void logLoadedParameters() const;
-  template <typename T>
-  void set_posestamp(T& out);
   template <typename T>
   void pointBodyToWorld(const Eigen::Matrix<T, 3, 1>& pi, Eigen::Matrix<T, 3, 1>& po);
   template <typename T>
@@ -92,14 +100,24 @@ class LIVMapper {
   V3D extT;
   M3D extR;
 
-  // TF 坐标系命名（REP-105），全部由 frames.* 参数注入，代码里不写死具体名字。
+  // TF 坐标系命名（REP-105）。FAST-LIVO2 的状态始终位于 IMU 原点，不等同于 body 或 LiDAR 原点。
   // world_frame_id  : 重力对齐后的里程计原点，点云与轨迹的 header.frame_id。
-  // body_frame_id   : 滤波器状态实际对应的机体 frame。
+  // body_frame_id   : 对外发布的机器人机体 frame。
+  // state_frame_id  : 滤波器状态对应的 IMU frame；为空时仅为兼容旧配置，按 body 处理并报警。
+  // lidar_frame_id  : LiDAR 在 TF 树中的 frame。若没有 body -> state 直连 TF，则结合 LiDAR-IMU 外参推导。
   // publish_frame_id: 可选输出 child frame。非空时查询 publish_frame_id -> body_frame_id，
-  //                   将滤波器的 world -> body 换算为 world -> publish 后发布。
+  //                   将 world -> body 换算为 world -> publish 后发布。
   string world_frame_id;
   string body_frame_id;
+  string state_frame_id;
+  string lidar_frame_id;
   string publish_frame_id;
+  string detected_imu_message_frame_id;
+  string detected_lidar_message_frame_id;
+  tf2::Transform body_to_state_transform;
+  bool body_to_state_resolved = false;
+  double publish_tf_lookup_timeout = 0.0;
+  double publish_tf_fallback_max_age = 0.02;
 
   int feats_down_size = 0, max_iterations = 0;
 
@@ -194,7 +212,6 @@ class LIVMapper {
 
   nav_msgs::msg::Path path;
   nav_msgs::msg::Odometry odomAftMapped;
-  geometry_msgs::msg::Quaternion geoQuat;
   geometry_msgs::msg::PoseStamped msg_body_pose;
 
   PreprocessPtr p_pre;
@@ -231,6 +248,11 @@ class LIVMapper {
   rclcpp::TimerBase::SharedPtr imu_prop_timer;
   rclcpp::Node::SharedPtr node;
 
+  // Per-instance state must reset when the manager replaces this mapper.
+  bool pos_opend = false;
+  double last_t_from_lidar_end_time = 0;
+  int pub_num = 1;
+  int scan_wait_num = 0;
   int frame_num = 0;
   double aver_time_consu = 0;
   double aver_time_icp = 0;

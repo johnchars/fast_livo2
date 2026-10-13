@@ -1,5 +1,7 @@
 # FAST-LIVO2 ROS2 HUMBLE
 
+Mid360 统一启动及运行时 LIO/LIVO 切换见 [使用说明](docs/mid360_manager.md)。
+
 ## FAST-LIVO2: Fast, Direct LiDAR-Inertial-Visual Odometry
 
 ### :star: Acknowledgments
@@ -116,6 +118,61 @@ source ~/fast_ws/install/setup.bash
 ```
 
 ## 4. Run our examples
+
+### Mid360 启动与 LIO/LIVO 切换服务
+
+统一启动入口只创建一个算法节点 `/fast_livo2`，同时提供建图和配置切换服务：
+
+```bash
+source install/setup.bash
+ros2 launch fast_livo mid360.launch.py mode:=lio use_sim_time:=false
+```
+
+`mode:=livo` 可直接启动视觉融合模式。原 `lio_mid360.launch.py` 和
+`livo_mid360_with_cam.launch.py` 仍可使用，默认分别启动 LIO 和 LIVO。
+传感器驱动需单独启动。
+
+| 接口项 | 说明 |
+| --- | --- |
+| 服务名（默认命名空间） | `set_livo_mode` |
+| 服务类型 | `std_srvs/srv/SetBool` |
+| 请求 `bool data` | `false` 加载 LIO 配置；`true` 加载 LIVO 配置 |
+| 响应 `bool success` | `true` 表示配置已应用或参数未变化；`false` 表示解析或初始化失败，保留旧实例 |
+| 响应 `string message` | 说明是否重建、参数是否未变化，或具体失败原因 |
+
+```bash
+# 切换到 LIVO（LiDAR + IMU + 相机）
+ros2 service call /set_livo_mode std_srvs/srv/SetBool '{data: true}'
+
+# 切换到 LIO（LiDAR + IMU）
+ros2 service call /set_livo_mode std_srvs/srv/SetBool '{data: false}'
+```
+
+| 启动参数 | 默认配置 | 要求 |
+| --- | --- | --- |
+| `lio_params_file` | `config/mid360.yaml` | `common.img_en: 0` |
+| `livo_params_file` | `config/mid360_with_cam.yaml` | `common.img_en: 1` |
+| `camera_params_file` | `config/d435i.yaml` | 相机标定，当前 LIO 初始化也需要加载 |
+
+服务每次调用都会重新读取所选模式的完整 YAML 和相机参数。合并后的参数未变化时
+返回 `Configuration unchanged`，保留当前状态；参数变化时在帧间重建 `LIVMapper`，
+成功后返回 `Configuration applied; mapper reset`。修改 YAML 后，再调用同一模式
+即可重新加载。也可先更换节点的配置路径，再调用服务：
+
+```bash
+ros2 param set /fast_livo2 livo_params_file /absolute/path/new_livo.yaml
+ros2 service call /set_livo_mode std_srvs/srv/SetBool '{data: true}'
+```
+
+`mode` 参数仅用于选择初始模式，运行时切换请调用上述服务。
+直接修改 `/fast_livo2` 的参数不会同步更新算法内部状态。
+
+**重建会清空滤波器状态、传感器缓存、局部地图和轨迹，并重新建立里程计原点。**
+服务返回成功仅表示组件初始化完成，设备仍需静止完成 IMU 初始化。
+若同时运行 `slam_backend`，需由上层协调后端重置或新会话，本服务不会自动重置后端。
+开启文件输出时，新会话沿用原有文件路径及覆盖规则。
+
+完整启动参数、生命周期及验证方法见 [Mid360 管理接口使用说明](docs/mid360_manager.md)。
 
 Download our collected rosbag files via OneDrive ([**FAST-LIVO2-Dataset**](https://connecthkuhk-my.sharepoint.com/:f:/g/personal/zhengcr_connect_hku_hk/ErdFNQtjMxZOorYKDTtK4ugBkogXfq1OfDm90GECouuIQA?e=KngY9Z)). 
 
